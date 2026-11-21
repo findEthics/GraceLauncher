@@ -138,6 +138,26 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Ask Grace: share sheet + text-selection menu; no UI, hands off to Home chat. -->
+        <activity
+            android:name=".ShareToGraceActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/ask_grace"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".WidgetSetupActivity"
             android:exported="false"

@@ -80,7 +80,8 @@ internal fun AssistantChat(assistant: AssistantController) {
     if (!assistant.chat.visible) return
     AssistantChatWindow(assistant.chat, assistant.busy, assistant.canCancel, assistant.status,
         onSend = assistant::submit, onStop = assistant::cancel, onClose = assistant::closeChat,
-        onFocus = assistant::composerFocusChanged, healthAvailable = assistant.healthAvailable, memoryActions = assistant.memoryActions)
+        onFocus = assistant::composerFocusChanged, healthAvailable = assistant.healthAvailable, memoryActions = assistant.memoryActions,
+        onShared = assistant::submitShared)
 }
 
 private fun memoryChipLabel(chip: MemoryChip) = when (chip) {
@@ -137,7 +138,7 @@ private fun sourceLabel(source: ChatSource) = when (source) {
 internal fun AssistantChatWindow(
     chat: AssistantChatState, busy: Boolean, canCancel: Boolean, status: String,
     onSend: () -> Unit, onStop: () -> Unit, onClose: () -> Unit, onFocus: (Boolean) -> Unit = {}, healthAvailable: Boolean = false,
-    memoryActions: MemoryActions = MemoryActions.None,
+    memoryActions: MemoryActions = MemoryActions.None, onShared: (SharedAction) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val focus = remember { FocusRequester() }
@@ -173,12 +174,22 @@ internal fun AssistantChatWindow(
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 items(chat.turns, key = { it.id }) { turn ->
                     Column(Modifier.fillMaxWidth()) {
-                        Surface(Modifier.align(Alignment.End).widthIn(max = 560.dp),
-                            shape = RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer) {
-                            Text(turn.request, Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("assistant_request:${turn.id}"))
+                        if (turn.request.isNotEmpty()) { // suggested-memory cards have no user bubble
+                            Surface(Modifier.align(Alignment.End).widthIn(max = 560.dp),
+                                shape = RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer) {
+                                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                    Text(turn.request, Modifier.testTag("assistant_request:${turn.id}"))
+                                    turn.shared?.let { shared ->
+                                        Text(shared.quote, Modifier.padding(top = 8.dp).testTag("assistant_shared_quote:${turn.id}"),
+                                            maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                        if (shared.truncated) Text(stringResource(R.string.ask_grace_truncated, shared.usedChars),
+                                            Modifier.testTag("assistant_shared_truncated:${turn.id}"), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
                         }
-                        Spacer(Modifier.height(8.dp))
                         Surface(Modifier.align(Alignment.Start).widthIn(max = 640.dp),
                             shape = RoundedCornerShape(24.dp, 24.dp, 24.dp, 6.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -226,6 +237,7 @@ internal fun AssistantChatWindow(
             if (status.isNotBlank() && status != chat.turns.lastOrNull()?.takeIf { it.complete }?.response)
                 Text(status, Modifier.padding(horizontal = 16.dp).testTag("assistant_status"), style = MaterialTheme.typography.bodySmall)
             Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                chat.sharedBlock?.let { block -> SharedBlockView(block, chat.source != ChatSource.NONE, busy, onShared) { chat.sharedBlock = null } }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     chat.memoryChip?.let { chip ->
                         val label = stringResource(memoryChipLabel(chip))
@@ -263,6 +275,11 @@ internal fun AssistantChatWindow(
                     onValueChange = { if (slashRows.isNotEmpty() && isSingleNewlineInsertion(chat.input.text, it.text)) enter() else chat.input = it },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { onFocus(it.isFocused) }
                         .semantics { contentDescription = messageDescription }
+                        // The soft keyboard would otherwise consume the first Back (hide only) before BackHandler sees it.
+                        .onInterceptKeyBeforeSoftKeyboard { event ->
+                            if (event.key != Key.Back) false
+                            else { if (event.type == KeyEventType.KeyUp) onClose(); true }
+                        }
                         .testTag("assistant_chat_input").onPreviewKeyEvent { event ->
                             val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
                             val popupKey = slashRows.isNotEmpty() && (event.key == Key.DirectionUp || event.key == Key.DirectionDown ||
@@ -334,6 +351,35 @@ internal fun AssistantChatWindow(
                         }
                     }
                 )
+            }
+        }
+    }
+}
+
+/** Ask Grace: quoted shared text + actions; nothing runs until a chip or a typed question + Enter. */
+@Composable
+private fun SharedBlockView(block: SharedBlock, reserve: Boolean, busy: Boolean, onAction: (SharedAction) -> Unit, onDismiss: () -> Unit) {
+    val usedChars = remember(block, reserve) { prepareShared(block.text, SharedAction.SUMMARIZE, "", reserve).takeIf { it.truncated }?.usedChars }
+    val dismiss = stringResource(R.string.ask_grace_remove)
+    Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("assistant_shared_block"),
+        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.padding(start = 12.dp, top = 4.dp, end = 4.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(block.text, Modifier.weight(1f).padding(top = 8.dp).testTag("assistant_shared_text"),
+                    maxLines = 6, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                IconButton(onClick = onDismiss, modifier = Modifier.testTag("assistant_shared_remove").semantics { contentDescription = dismiss }) { Text("×") }
+            }
+            if (usedChars != null) Text(stringResource(R.string.ask_grace_truncated, usedChars), Modifier.testTag("assistant_shared_truncated"),
+                style = MaterialTheme.typography.labelSmall)
+            if (block.linkOnly) Text(stringResource(R.string.ask_grace_link_only), Modifier.testTag("assistant_shared_link_notice"),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((action, label) in listOf(SharedAction.SUMMARIZE to R.string.ask_grace_summarize,
+                    SharedAction.EXPLAIN to R.string.ask_grace_explain, SharedAction.TRANSLATE to R.string.ask_grace_translate)) {
+                    AssistChip(onClick = { if (!busy) onAction(action) }, label = { Text(stringResource(label)) },
+                        modifier = Modifier.testTag("assistant_shared_${action.name.lowercase()}"))
+                }
             }
         }
     }
@@ -462,7 +508,7 @@ private fun MemorySaveCard(turnId: Long, card: MemoryCard.Save, actions: MemoryA
 }
 
 @Composable
-private fun MemorySettings() {
+private fun MemorySettings(assistant: AssistantController) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<MemorySyncStatus?>(null) }
@@ -477,6 +523,13 @@ private fun MemorySettings() {
         is MemorySyncStatus.Pending -> stringResource(R.string.memory_status_pending, s.count)
     }
     Text(text, Modifier.testTag("assistant_memory_status"), style = MaterialTheme.typography.bodySmall)
+    val suggestDescription = stringResource(R.string.memory_suggest_toggle)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(suggestDescription, Modifier.weight(1f))
+        Switch(checked = assistant.suggestOnClose, onCheckedChange = assistant::suggestOnClose,
+            modifier = Modifier.testTag("assistant_memory_suggest").semantics { contentDescription = suggestDescription })
+    }
+    Text(stringResource(R.string.memory_suggest_hint), style = MaterialTheme.typography.bodySmall)
     Button(enabled = !syncing, modifier = Modifier.heightIn(min = 48.dp).testTag("assistant_memory_sync"), onClick = {
         syncing = true; result = null
         scope.launch {
@@ -651,7 +704,7 @@ fun AssistantSettings(modifier: Modifier = Modifier) {
         HealthSettings()
         HorizontalDivider()
         Text(stringResource(R.string.memory_title), style = MaterialTheme.typography.titleMedium)
-        MemorySettings()
+        MemorySettings(assistant)
         HorizontalDivider()
         HelpSection(stringResource(R.string.assistant_help_title), "assistant_help_toggle", "assistant_help") {
             Text(stringResource(R.string.assistant_privacy), style = MaterialTheme.typography.bodySmall)

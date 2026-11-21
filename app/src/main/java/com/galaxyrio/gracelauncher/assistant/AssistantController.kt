@@ -25,6 +25,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     private val prefs = context.getSharedPreferences("offline_assistant", Context.MODE_PRIVATE)
     var enabled by mutableStateOf(prefs.getBoolean("enabled", false)); private set
     var homeButtonVisible by mutableStateOf(prefs.getBoolean("show_home_button", true)); private set
+    var suggestOnClose by mutableStateOf(prefs.getBoolean("suggest_on_close", false)); private set
     var selected by mutableStateOf(parseSelectedModel(prefs.getString("model", null))); private set
     var status by mutableStateOf(""); private set
     var busy by mutableStateOf(false); private set
@@ -47,6 +48,9 @@ class AssistantController(private val context: Context, private val scope: Corou
     private val memory by lazy { MemoryRuntime.get(context) }
     private val memoryConnectivity = MemoryConnectivity(context) { memory.syncSoon() }
     private val memoryBusy = mutableSetOf<Long>()
+    /** Back-close memory suggestions (RAM only, opt-in); a pass never outlives a submit, pause, switch or disable. */
+    private val suggestions = MemorySuggestions(scope, { memory.turns }, { inferOnce(it, MEMORY_SUGGEST_INSTRUCTIONS) },
+        { chat.visible }, { cards -> chat.suggestions(cards, context.getString(R.string.memory_suggest_notice), context.getString(R.string.memory_card_save)) })
     /** The Health row/chip exist only while a token is saved; refreshed on open/resume (Advanced is another activity). */
     var healthAvailable by mutableStateOf(false); private set
     fun refreshHealth() {
@@ -59,14 +63,18 @@ class AssistantController(private val context: Context, private val scope: Corou
         val switched = model != selected
         selected = model
         homeButtonVisible = prefs.getBoolean("show_home_button", true)
+        suggestOnClose = prefs.getBoolean("suggest_on_close", false)
         // A model switch made in Advanced (another controller) must not mix templates/context in Home chat.
-        if (!enabled || switched) { cancel(); chat.clear(); unload() }
+        if (!enabled || switched) {
+            cancel(); suggestions.onEnd(if (enabled) ChatEnd.MODEL_SWITCH else ChatEnd.DISABLE, emptyList(), false); chat.clear(); unload()
+        }
     }
     init {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
     fun enable(value: Boolean) { prefs.edit().putBoolean("enabled", value).apply() }
     fun showHomeButton(value: Boolean) { prefs.edit().putBoolean("show_home_button", value).apply() }
+    fun suggestOnClose(value: Boolean) { prefs.edit().putBoolean("suggest_on_close", value).apply() }
     fun ready(model: AssistantModel = selected) = files.ready(model)
     var downloading = false; private set
     fun download(model: AssistantModel, token: String) {
@@ -90,7 +98,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         if (!hasSpaceForSwitch(files.usableSpace(), files.deletableBytes(target), target.bytes)) {
             status = context.getString(R.string.assistant_model_no_space); return
         }
-        cancel(); chat.clear()
+        cancel(); suggestions.onEnd(ChatEnd.MODEL_SWITCH, emptyList(), false); chat.clear()
         selected = target
         prefs.edit().putString("model", target.name).apply()
         busy = true
@@ -119,16 +127,53 @@ class AssistantController(private val context: Context, private val scope: Corou
             if (!chat.visible) composerEverFocused = false
             refreshHealth()
             chat.open()
+            suggestions.onOpen()
             memoryConnectivity.register()
             memory.syncSoon()
         }
+    }
+    /** Ask Grace entry (exported intent): fresh chat holding [text] as a quoted block; nothing runs until the user picks an action. */
+    fun receiveShared(text: String) {
+        if (!enabled) return
+        val clean = normalizeShared(text)
+        if (clean.isEmpty()) return
+        if (!downloading) cancel()
+        suggestions.onEnd(ChatEnd.SHARE, emptyList(), false) // no pass; an earlier pending/running pass is left alone
+        chat.clear(); status = ""
+        openChat()
+        chat.show(SharedBlock(clean, isLinkOnly(clean)))
+    }
+    /** Chip tap: runs [action] on the held shared text with the currently selected source. */
+    internal fun submitShared(action: SharedAction) {
+        if (!enabled || busy || chat.sharedBlock == null) return
+        val keep = chat.draft
+        if (startShared(action, "")) chat.draft = keep
+    }
+    private fun startShared(action: SharedAction, question: String): Boolean {
+        val block = chat.sharedBlock ?: return false
+        if (!ready()) { status = "Download an assistant model in Advanced settings"; return false }
+        suggestions.onSubmit()
+        val prepared = prepareShared(block.text, action, question, reserve = chat.source != ChatSource.NONE)
+        val label = when (action) {
+            SharedAction.SUMMARIZE -> context.getString(R.string.ask_grace_summarize)
+            SharedAction.EXPLAIN -> context.getString(R.string.ask_grace_explain)
+            SharedAction.TRANSLATE -> context.getString(R.string.ask_grace_translate)
+            SharedAction.ASK -> question
+        }
+        run(prepared.prompt, label, SharedTurn(prepared.prompt, prepared.quote, action == SharedAction.ASK, prepared.usedChars, prepared.truncated))
+        return true
     }
     internal fun composerFocusChanged(focused: Boolean) {
         composerFocused = focused
         if (focused) composerEverFocused = true
     }
-    fun closeChat() { if (!downloading) cancel(); chat.clear(); status = ""; memoryConnectivity.unregister() }
-    fun pause() { shortcutKey = null; if (!downloading) cancel() }
+    fun closeChat() {
+        if (!downloading) cancel()
+        val transcript = chat.turns // before clear: only Back reaches here (HOME minimizes)
+        chat.clear(); status = ""; memoryConnectivity.unregister()
+        suggestions.onEnd(ChatEnd.BACK, transcript, enabled && suggestOnClose)
+    }
+    fun pause() { shortcutKey = null; suggestions.onPause(); if (!downloading) cancel() }
 
     /** Activity-level handling works even when HOME has no focused Compose node. */
     fun hardwareKey(event: KeyEvent, textEditorFocused: Boolean): Boolean {
@@ -170,18 +215,26 @@ class AssistantController(private val context: Context, private val scope: Corou
             if (rest.isBlank()) return
         }
         // Memory commands are parsed before any model call; they work without a downloaded model (subject falls back to rules).
-        parseMemoryCommand(chat.draft, chat.memoryChip)?.let { submitMemory(it); return }
+        val command = parseMemoryCommand(chat.draft, chat.memoryChip)
+        if (submitCancelsSuggestions(command)) suggestions.onSubmit() // a user message that uses the model wins; app-only commands don't
+        command?.let { submitMemory(it); return }
+        // With shared text held, the typed line is only the question; the shared text is never parsed as a command.
+        if (chat.sharedBlock != null) { startShared(SharedAction.ASK, chat.draft.trim()); return }
         if (!ready()) { status = "Download an assistant model in Advanced settings"; return }
-        val input = chat.draft
+        run(chat.draft, chat.draft, null)
+    }
+
+    /** [input] is what the model receives; [request] is the transcript label (the same text unless [shared]). */
+    private fun run(input: String, request: String, shared: SharedTurn?) {
         val source = chat.source
         // "source N" is resolved here from RAM, never by Gemma: no search, no network, whatever the chip says.
-        val followUp = SourceFollowUp.resolve(input, chat.turns)
+        val followUp = if (shared == null) SourceFollowUp.resolve(input, chat.turns) else null
         val health = source == ChatSource.HEALTH && followUp !is SourceFollowUp.Resolved
         val webSearch = (source != ChatSource.NONE && source != ChatSource.HEALTH) || followUp is SourceFollowUp.Resolved
         val reserve = webSearch || health // Health evidence (<=1,800 tokens) shares the Web reserve.
         val id = commands.begin() ?: run { status = "Another command is finishing. Try again shortly."; return }
         check(commands.claim(id))
-        val turn = chat.begin(input, false)
+        val turn = chat.begin(request, false, shared = shared)
         activeTurn = turn
         busy = true
         job = scope.launch {
@@ -204,7 +257,7 @@ class AssistantController(private val context: Context, private val scope: Corou
                 }
                 // The prefetch block (<=400 tokens) comes out of the history share; evidence budgets are unchanged.
                 val historyBudget = historyContextTokens(inputTokens, reserve)
-                val block = memoryBlockFor(input, minOf(MEMORY_BLOCK_MAX_TOKENS, historyBudget / 2))
+                val block = memoryBlockFor(request, minOf(MEMORY_BLOCK_MAX_TOKENS, historyBudget / 2))
                 val blockTokens = estimateTokens(block)
                 val history = chat.context(historyBudget - blockTokens)
                 val webBudget = if (webSearch) minOf(MAX_WEB_CONTEXT_TOKENS,
@@ -260,11 +313,13 @@ class AssistantController(private val context: Context, private val scope: Corou
         withContext(Dispatchers.IO) { runCatching { memory.turns.block(input, maxTokens) }.getOrDefault("") }
 
     /** Greedy tool-free subject call; null when no model is ready. Timeout/invalid output fall back inside [parseRemember]. */
-    private suspend fun inferSubject(prompt: String): String? {
+    private suspend fun inferSubject(prompt: String): String? = inferOnce(prompt, MEMORY_SUBJECT_INSTRUCTIONS)
+
+    private suspend fun inferOnce(prompt: String, system: String): String? {
         if (!ready()) return null
         var out: String? = null
         try {
-            inferChat(prompt, emptyList(), { out = it }, MEMORY_SUBJECT_INSTRUCTIONS)
+            inferChat(prompt, emptyList(), { out = it }, system)
         } catch (e: CancellationException) {
             runCatching { conversation?.cancelProcess() }
             throw e
@@ -480,7 +535,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     }
 
     private fun historyMessages(history: List<ChatTurn>) = history.flatMap {
-        listOf(Message.user(it.request), Message.model(historyResponse(it, historySourceTokens(history, it))))
+        listOf(Message.user(it.modelRequest), Message.model(historyResponse(it, historySourceTokens(history, it))))
     }
 
     /**
@@ -554,7 +609,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     private fun unload() { scope.launch(Dispatchers.IO) { engineLock.withLock { engine?.close(); engine = null; loaded = null } } }
     fun close() {
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
-        cancel(); chat.clear(); memoryConnectivity.unregister()
+        cancel(); suggestions.onEnd(ChatEnd.DISPOSE, emptyList(), false); chat.clear(); memoryConnectivity.unregister()
         CoroutineScope(Dispatchers.IO).launch { engineLock.withLock { engine?.close(); engine = null; loaded = null } }
     }
 
@@ -583,6 +638,7 @@ class AssistantController(private val context: Context, private val scope: Corou
 
         private val SYNC_AFTER = setOf(NoteKind.SAVED, NoteKind.DELETED, NoteKind.ERASED)
         internal const val MEMORY_SUBJECT_INSTRUCTIONS = "You label notes. Reply with only the requested JSON, no other text, no thinking traces."
+        internal const val MEMORY_SUGGEST_INSTRUCTIONS = "You extract memories about the user. Reply with only the requested JSON, no other text, no thinking traces."
         internal const val CONTEXT_TOKENS = 4096
         internal const val CHAT_OUTPUT_TOKENS = 512
         internal const val CHAT_INPUT_TOKENS = CONTEXT_TOKENS - CHAT_OUTPUT_TOKENS - 512
@@ -600,7 +656,7 @@ class AssistantController(private val context: Context, private val scope: Corou
 
         internal fun usedHistoryTokens(history: List<ChatTurn>): Int = history.sumOf {
             val responseTokens = estimateTokens(it.response)
-            estimateTokens(it.request) + maxOf(responseTokens + 64,
+            estimateTokens(it.modelRequest) + maxOf(responseTokens + 64,
                 estimateTokens(historyResponse(it, historySourceTokens(history, it))) + 16)
         }
 
@@ -608,7 +664,7 @@ class AssistantController(private val context: Context, private val scope: Corou
             if (turn != history.lastOrNull { it.sources.isNotEmpty() && !it.action }) return 48
             if (turn.source != ChatSource.WEB) return 120
             val desired = maxOf(120, minOf(480, turn.sources.size * 48))
-            val available = MAX_HISTORY_CONTEXT_TOKENS - estimateTokens(turn.request) -
+            val available = MAX_HISTORY_CONTEXT_TOKENS - estimateTokens(turn.modelRequest) -
                 estimateTokens(turn.response) - 96
             return minOf(desired, available.coerceAtLeast(0))
         }

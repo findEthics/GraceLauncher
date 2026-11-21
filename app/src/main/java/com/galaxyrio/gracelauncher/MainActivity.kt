@@ -44,6 +44,17 @@ class MainActivity : ComponentActivity() {
         }
         appTransitions.onHomeIntent(intent)
         if (intent.action == Intent.ACTION_ASSIST) launcherViewModel.assistant.openChat()
+        if (savedInstanceState == null) receiveShared(intent) // a recreated Activity must not re-deliver the share
+    }
+
+    // Exported: any app may send this action; it only prefills a quoted block, nothing executes.
+    private fun receiveShared(intent: Intent) {
+        if (intent.action != ACTION_SHARED_TEXT) return
+        val text = intent.getStringExtra(EXTRA_SHARED_TEXT)
+        intent.removeExtra(EXTRA_SHARED_TEXT)
+        if (text.isNullOrBlank()) return
+        launcherViewModel.magic.close()
+        launcherViewModel.assistant.receiveShared(text)
     }
 
     override fun onResume() {
@@ -59,6 +70,7 @@ class MainActivity : ComponentActivity() {
             launcherViewModel.magic.close()
             launcherViewModel.assistant.openChat()
         }
+        receiveShared(intent)
         if (intent.getBooleanExtra(EXTRA_EDIT_WIDGET, false)) { widgetEditRequest++; intent.removeExtra(EXTRA_EDIT_WIDGET) }
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
             launcherViewModel.magic.close()
@@ -105,5 +117,9 @@ class MainActivity : ComponentActivity() {
         if (!hasFocus) homeAppNavigation.release()
     }
 
-    companion object { const val EXTRA_EDIT_WIDGET = "editHomeWidget" }
+    companion object {
+        const val EXTRA_EDIT_WIDGET = "editHomeWidget"
+        const val ACTION_SHARED_TEXT = "com.galaxyrio.gracelauncher.action.SHARED_TEXT"
+        const val EXTRA_SHARED_TEXT = "sharedText"
+    }
 }

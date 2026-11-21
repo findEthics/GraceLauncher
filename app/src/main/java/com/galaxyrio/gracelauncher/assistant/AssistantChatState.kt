@@ -19,12 +19,22 @@ internal data class ChatTurn(
     val healthCard: HealthCard? = null,
     /** App-rendered memory card (RAM only; never part of model context). */
     val memoryCard: com.galaxyrio.gracelauncher.assistant.memory.MemoryCard? = null,
+    /** Ask Grace turn: [request] is only the label/question; the model sees [SharedTurn.prompt]. */
+    val shared: SharedTurn? = null,
 ) {
+    /** What the model was actually sent for this turn (history replay and budgets). */
+    val modelRequest get() = shared?.prompt ?: request
     fun number(index: Int) = sourceNumbers?.getOrNull(index) ?: (index + 1)
     val webSearch get() = source == ChatSource.WEB
     val showWikipediaSummaryAttribution get() = source == ChatSource.WIKIPEDIA && sources.isNotEmpty() &&
         complete && response.isNotBlank() && wikipediaSummaryGenerated
 }
+
+/** Text shared from another app, shown above the composer until an action consumes it (RAM only). */
+internal data class SharedBlock(val text: String, val linkOnly: Boolean)
+
+/** [typed] = the turn's request is the user's own question (eligible for memory suggestions); chip labels are not. */
+internal data class SharedTurn(val prompt: String, val quote: String, val typed: Boolean, val usedChars: Int, val truncated: Boolean)
 
 /** RAM only: never use a saved-state registry, preferences, or a database for this state. */
 class AssistantChatState {
@@ -38,6 +48,8 @@ class AssistantChatState {
     var source by mutableStateOf(ChatSource.WEB)
     /** One-shot memory action mode (separate from [source]); applies to the next submit only. */
     internal var memoryChip by mutableStateOf<com.galaxyrio.gracelauncher.assistant.memory.MemoryChip?>(null)
+    /** Ask Grace: text shared from another app, held (RAM only) until a chip or typed question consumes it. */
+    internal var sharedBlock by mutableStateOf<SharedBlock?>(null)
     var webSearchEnabled: Boolean
         get() = source == ChatSource.WEB
         set(value) { source = if (value) ChatSource.WEB else ChatSource.NONE }
@@ -47,11 +59,13 @@ class AssistantChatState {
 
     fun open() { visible = true }
     fun minimize() { visible = false }
-    fun clear() { visible = false; draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.WEB; memoryChip = null }
-    internal fun begin(request: String, action: Boolean, memory: Boolean = false): Long {
-        val turn = ChatTurn(++nextId, request, action, source = if (action || memory) ChatSource.NONE else source)
+    fun clear() { visible = false; draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.WEB; memoryChip = null; sharedBlock = null }
+    internal fun show(block: SharedBlock) { sharedBlock = block }
+    internal fun begin(request: String, action: Boolean, memory: Boolean = false, shared: SharedTurn? = null): Long {
+        val turn = ChatTurn(++nextId, request, action, source = if (action || memory) ChatSource.NONE else source, shared = shared)
         turns = turns + turn
         draft = ""
+        if (shared != null) sharedBlock = null // consumed by this turn
         return turn.id
     }
     internal fun update(id: Long, response: String, complete: Boolean = false, inContext: Boolean = false,
@@ -66,6 +80,12 @@ class AssistantChatState {
     /** Memory turns stay interactive after completion (Save/pick/confirm replace the card); never in model context. */
     internal fun memory(id: Long, card: com.galaxyrio.gracelauncher.assistant.memory.MemoryCard, response: String) {
         turns = turns.map { if (it.id == id) it.copy(memoryCard = card, response = response, complete = true, inContext = false) else it }
+    }
+    /** Suggested-memory Save cards: blank request (no user bubble), [notice] heads the first; the draft is untouched and none enter context. */
+    internal fun suggestions(cards: List<com.galaxyrio.gracelauncher.assistant.memory.MemoryCard.Save>, notice: String, hint: String) {
+        turns = turns + cards.mapIndexed { i, card ->
+            ChatTurn(++nextId, "", false, if (i == 0) "$notice\n$hint" else hint, complete = true, inContext = false, memoryCard = card)
+        }
     }
     internal fun memoryCard(id: Long) = turns.firstOrNull { it.id == id }?.memoryCard
     /** [numbers]/[provider] are only passed when earlier cards are re-shown under their original numbers; null keeps the turn's own. */

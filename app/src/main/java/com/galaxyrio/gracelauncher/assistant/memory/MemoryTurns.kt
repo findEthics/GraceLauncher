@@ -68,6 +68,12 @@ internal class MemoryTurns(
         return MemoryCard.Save(draft, candidates, defaultReplaceId(candidates))
     }
 
+    /** Editable Save cards for model-proposed memories (already parsed/grounded/deduped); nothing persists before the user saves. */
+    fun suggest(raw: String, userText: String): List<MemoryCard.Save> {
+        val all = store.entries()
+        return suggestionDrafts(raw, userText, all, zone).map { saveCard(it, all) }
+    }
+
     /** User edited type/subject/text/when: candidates are recomputed, the default toggle follows the new exact match. */
     fun edit(card: MemoryCard.Save, draft: MemoryDraft): MemoryCard.Save = saveCard(draft, store.entries())
 

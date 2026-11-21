@@ -679,6 +679,9 @@
     <string name="memory_status_local_only">Memory: local only, not synced</string>
     <string name="memory_status_synced">Memory: synced at %1$s</string>
     <string name="memory_status_pending">Memory: %1$d pending</string>
+    <string name="memory_suggest_toggle">Suggest memories when chat closes</string>
+    <string name="memory_suggest_hint">When you close chat with Back, the local model reads only your own messages and proposes up to 3 notes next time you open chat. Nothing is saved unless you tap Save. Suggestions are kept in memory only.</string>
+    <string name="memory_suggest_notice">Suggested from your last chat</string>
     <string name="memory_chip_save">Save to memory</string>
     <string name="memory_chip_recall">Recall from memory</string>
     <string name="memory_chip_delete">Forget from memory</string>
@@ -733,4 +736,14 @@
     <string name="memory_save">Save</string>
     <string name="memory_erase_confirm">Erase permanently</string>
     <string name="memory_conflict">conflict</string>
+
+    <!-- Ask Grace (share / text-selection target) -->
+    <string name="ask_grace">Ask Grace</string>
+    <string name="ask_grace_disabled">Turn on the offline assistant in Grace settings</string>
+    <string name="ask_grace_summarize">Summarize</string>
+    <string name="ask_grace_explain">Explain</string>
+    <string name="ask_grace_translate">Translate (English)</string>
+    <string name="ask_grace_remove">Remove shared text</string>
+    <string name="ask_grace_truncated">Only the first %1$d characters were used.</string>
+    <string name="ask_grace_link_only">Grace can\'t open links; share the page text instead.</string>
 </resources>

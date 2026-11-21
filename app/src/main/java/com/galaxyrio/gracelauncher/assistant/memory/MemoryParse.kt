@@ -79,11 +79,12 @@ internal suspend fun parseRemember(
     return MemoryDraft(valid?.type ?: rules.type, valid?.subject ?: fallbackSubject(text), text, rules.occurredAt)
 }
 
-/** Flat `{"k":"v",...}` of strings only; any deviation (trailing text, non-string, dup key) → null. */
-private fun parseFlatStringJson(raw: String): Map<String, String>? {
+/** Scanner for flat `{"k":"v",...}` objects of strings only; any deviation (non-string, dup key, bad escape) → null. */
+private class FlatJson(private val raw: String) {
     var i = 0
     fun ws() { while (i < raw.length && raw[i] in " \t\r\n") i++ }
-    fun str(): String? {
+    fun atEnd(): Boolean { ws(); return i == raw.length }
+    private fun str(): String? {
         if (raw.getOrNull(i) != '"') return null
         i++
         val sb = StringBuilder()
@@ -108,21 +109,114 @@ private fun parseFlatStringJson(raw: String): Map<String, String>? {
         }
         return null
     }
-    ws()
-    if (raw.getOrNull(i) != '{') return null
-    i++
-    val out = LinkedHashMap<String, String>()
-    ws()
-    if (raw.getOrNull(i) == '}') i++ else while (true) {
-        ws(); val k = str() ?: return null
-        ws(); if (raw.getOrNull(i) != ':') return null
-        i++; ws(); val v = str() ?: return null
-        if (out.put(k, v) != null) return null
+    fun obj(): Map<String, String>? {
         ws()
-        val c = raw.getOrNull(i++)
-        if (c == '}') break
-        if (c != ',') return null
+        if (raw.getOrNull(i) != '{') return null
+        i++
+        val out = LinkedHashMap<String, String>()
+        ws()
+        if (raw.getOrNull(i) == '}') i++ else while (true) {
+            ws(); val k = str() ?: return null
+            ws(); if (raw.getOrNull(i) != ':') return null
+            i++; ws(); val v = str() ?: return null
+            if (out.put(k, v) != null) return null
+            ws()
+            val c = raw.getOrNull(i++)
+            if (c == '}') break
+            if (c != ',') return null
+        }
+        return out
     }
-    ws()
-    return if (i == raw.length) out else null
+    /** Consumes any JSON value syntactically; false on a syntax error. Numbers are matched loosely: items holding them are dropped anyway. */
+    private fun skip(depth: Int = 0): Boolean {
+        if (depth > 8) return false
+        ws()
+        when (raw.getOrNull(i)) {
+            '"' -> return str() != null
+            '{' -> {
+                i++; ws()
+                if (raw.getOrNull(i) == '}') { i++; return true }
+                while (true) {
+                    ws(); if (str() == null) return false
+                    ws(); if (raw.getOrNull(i++) != ':') return false
+                    if (!skip(depth + 1)) return false
+                    ws()
+                    when (raw.getOrNull(i++)) { '}' -> return true; ',' -> Unit; else -> return false }
+                }
+            }
+            '[' -> {
+                i++; ws()
+                if (raw.getOrNull(i) == ']') { i++; return true }
+                while (true) {
+                    if (!skip(depth + 1)) return false
+                    ws()
+                    when (raw.getOrNull(i++)) { ']' -> return true; ',' -> Unit; else -> return false }
+                }
+            }
+            else -> {
+                val m = LITERAL.matcher(raw).region(i, raw.length)
+                if (!m.lookingAt()) return false
+                i = m.end()
+                return true
+            }
+        }
+    }
+
+    /** [Item.map] null = well-formed JSON but not a usable item (non-object, non-string/non-null member, duplicate key). Syntax error → null. */
+    private class Item(val map: Map<String, String>?)
+
+    private fun item(): Item? {
+        ws()
+        if (raw.getOrNull(i) != '{') return if (skip()) Item(null) else null
+        i++
+        val out = LinkedHashMap<String, String>()
+        val seen = HashSet<String>()
+        var ok = true
+        ws()
+        if (raw.getOrNull(i) == '}') { i++; return Item(out) }
+        while (true) {
+            ws(); val k = str() ?: return null
+            ws(); if (raw.getOrNull(i) != ':') return null
+            i++; ws()
+            if (!seen.add(k)) ok = false
+            if (raw.getOrNull(i) == '"') { val v = str() ?: return null; out[k] = v }
+            else {
+                val start = i
+                if (!skip(1)) return null
+                if (raw.substring(start, i) != "null") ok = false // JSON null = absent
+            }
+            ws()
+            val c = raw.getOrNull(i++)
+            if (c == '}') break
+            if (c != ',') return null
+        }
+        return Item(out.takeIf { ok })
+    }
+
+    /** `[ item, ... ]`: null on a syntax error, else one entry per item (null entry = unusable item). */
+    fun items(): List<Map<String, String>?>? {
+        ws()
+        if (raw.getOrNull(i) != '[') return null
+        i++
+        val out = mutableListOf<Map<String, String>?>()
+        ws()
+        if (raw.getOrNull(i) == ']') { i++; return out }
+        while (true) {
+            out += (item() ?: return null).map
+            ws()
+            val c = raw.getOrNull(i++)
+            if (c == ']') return out
+            if (c != ',') return null
+        }
+    }
 }
+
+private val LITERAL = java.util.regex.Pattern.compile("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?|true|false|null")
+
+/** Flat object of strings only; any deviation (trailing text, non-string, dup key) → null. */
+private fun parseFlatStringJson(raw: String): Map<String, String>? =
+    FlatJson(raw).run { obj()?.takeIf { atEnd() } }
+
+/** Array of items; JSON null members count as absent, unusable items are null entries; syntax errors → null. */
+internal fun parseTolerantJsonArray(raw: String): List<Map<String, String>?>? =
+    FlatJson(raw).run { items()?.takeIf { atEnd() } }

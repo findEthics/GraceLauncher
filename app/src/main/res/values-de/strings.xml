@@ -427,6 +427,9 @@
     <string name="memory_status_local_only">Gedächtnis: nur lokal, nicht synchronisiert</string>
     <string name="memory_status_synced">Gedächtnis: synchronisiert um %1$s</string>
     <string name="memory_status_pending">Gedächtnis: %1$d ausstehend</string>
+    <string name="memory_suggest_toggle">Erinnerungen beim Schließen des Chats vorschlagen</string>
+    <string name="memory_suggest_hint">Beim Schließen des Chats mit Zurück liest das lokale Modell nur deine eigenen Nachrichten und schlägt beim nächsten Öffnen bis zu 3 Notizen vor. Ohne Speichern wird nichts gesichert. Vorschläge bleiben nur im Arbeitsspeicher.</string>
+    <string name="memory_suggest_notice">Vorgeschlagen aus deinem letzten Chat</string>
     <string name="memory_chip_save">Im Gedächtnis speichern</string>
     <string name="memory_chip_recall">Aus Gedächtnis abrufen</string>
     <string name="memory_chip_delete">Aus Gedächtnis vergessen</string>
@@ -480,4 +483,14 @@
     <string name="memory_save">Speichern</string>
     <string name="memory_erase_confirm">Endgültig entfernen</string>
     <string name="memory_conflict">Konflikt</string>
+
+    <!-- Ask Grace (Teilen / Textauswahl) -->
+    <string name="ask_grace">Grace fragen</string>
+    <string name="ask_grace_disabled">Aktiviere den Offline-Assistenten in den Grace-Einstellungen</string>
+    <string name="ask_grace_summarize">Zusammenfassen</string>
+    <string name="ask_grace_explain">Erklären</string>
+    <string name="ask_grace_translate">Übersetzen (Englisch)</string>
+    <string name="ask_grace_remove">Geteilten Text entfernen</string>
+    <string name="ask_grace_truncated">Nur die ersten %1$d Zeichen wurden verwendet.</string>
+    <string name="ask_grace_link_only">Grace kann keine Links öffnen; teile stattdessen den Seitentext.</string>
 </resources>
