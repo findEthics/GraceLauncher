@@ -1,96 +1,114 @@
 ## Objective
-- Implement Grace Launcher assistant memory (modules memory-ledger, memory-chat, memory-bridge) from the approved Revision 2 specs, test-first, then device, release and quality smokes. google-tasks is DEFERRED; do not build it.
+- Grace Launcher assistant memory (ledger, chat, bridge) and its UI follow-ups (memory chips, `/` command popup, manual sync, collapsible Advanced help) are shipped. The latest signed release is 1.2.14/22: it fixes the slash-popup Enter bug seen on the Titan, is smoke-tested on 5558 and pushed. The user still has to confirm the fix on a physical Titan. google-tasks stays DEFERRED; do not build it.
 
 ## Important Details
-- **Repo:** `/Users/susuresh/genie/grace-launcher/GraceLauncher`.
-  - JDK 21 is `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home`; the default `java` is 17.
-  - Builds need `ANDROID_USER_HOME=/Users/susuresh/.android` so the debug key cert is `f1849f41…`.
-- **Roles:** this session ran as the Mastermind coordinator. It plans and delegates only to `mastermind-explorer` (facts, read-only review) and `mastermind-implementer-sonnet-5-5` (the user's chosen model). The initial implementer prompt contains only the plan path. Follow-up tweaks get fresh subagent calls with self-contained briefs. After each implementer report, run a lightweight review (git diff vs plan) and give the user options on any discrepancy.
+- **Repo:** `/Users/susuresh/genie/grace-launcher/GraceLauncher`, branch `work/from-7587164`, remote `origin` = `git@github-personal:findEthics/GraceLauncher.git`. HEAD `9db06cc` is level with upstream.
+  - Uncommitted: `assets/plans/2026-11-21-slash-enter-titan-fix.md` (untracked) and this handoff (modified). Not committed, by design.
+  - Local author `finds_ethics.0j@icloud.com`; don't change git config. Commit messages carry no tool/AI attribution.
+  - `.claude/settings.local.json` is excluded via `.git/info/exclude`.
+- **Build env:** JDK 21 at `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home` (the default `java` is 17). Builds need `ANDROID_USER_HOME=/Users/susuresh/.android` so the debug cert is `f1849f41…`. Release cert is `7c928de3…`; signing files are `~/.local/share/grace-launcher/signing/grace-launcher-current.{p12,password}`; pass `--ks-pass file:` only and omit `--key-pass`.
+- **Release procedure:** `assembleRelease` from a clean HEAD → `zipalign -P 16` → `apksigner` → verify v2/v3, cert, P16, badging, DEX keeps, SHA-256 → `install -r` on 5558 → smoke → evidence commit → `git push origin work/from-7587164` (no force) only after the smoke passes. Template: `assets/plans/2026-11-20-commit-release-1.2.13-smoke-push.md`.
+- **Roles:** this session ran as the Mastermind coordinator. It interviews one question at a time, gets explicit greenlight and then the model choice, delegates fact-finding to `mastermind-explorer` and implementation to `mastermind-implementer-sonnet-5-5` (the user's chosen model each time; initial prompt = plan path only), and does a lightweight diff review after each report, offering the user options on any discrepancy. The user asked to use the TDD/spec-driven skills where applicable.
 - **Source of truth:**
-  - `docs/memory/CAPABILITY-MAP.md`, `SPEC-memory-ledger.md`, `SPEC-memory-chat.md`, `SPEC-memory-bridge.md`, `RESEARCH.md`
-  - decision record `assets/plans/2026-11-20-assistant-memory-research-design.md`
-  - phase plans `assets/plans/2026-11-20-memory-p1-ledger.md`, `-p2a-chat-core.md`, `-p2b-bridge.md`, `-p3-android-wiring.md`, `-p4a-device-quality.md`, `-p4b-signed-release.md`
-- **Approved deviations from the specs** (user decisions 2026-11-20):
-  - **Gate H hash:** `encode(extensions.digest(convert_to(btrim(x-grace-token),'UTF8'),'sha256'),'hex')`. This is lowercase hex SHA-256 of the full token including `hc_`, with no pepper; the dashboard also trims.
-  - **Active-owner check:** `_caller_user_id` joins `public.personal_owner(singleton,user_id)` and `public.users(id,is_active)`. This amends the spec criterion "only mcp_tokens read".
-  - **RLS:** the owner role `grace_memory_owner` is NOLOGIN BYPASSRLS, with column-only grants. The dashboard tables FORCE RLS; no policies were added to them.
-  - **Privacy gate (generalized):** memory never enters a tool-enabled pass. If a tool-enabled Web/Wikipedia pass ends without a tool call and the memory block is non-empty, the draft is discarded and one extra tool-free pass runs with evidence + memory. An empty block keeps the draft.
-  - **Wikipedia:** no tool call and no sources → keep "unable" (no extra pass).
-  - **Source-N follow-ups** (`inferSavedText`) get the memory block.
-  - **Dates:** English-only date → event detection (CalendarPhraseEngine has no German).
-  - **subject_key:** server SQL `grace_memory._subject_key` and the Kotlin normalizer share one explicit fold table plus ß→ss. Shared vectors live in `app/src/test/resources/memory/subject_key_vectors.json`.
-  - **Gate D targets:** 5590 for debug, 5558 for release. 5590 was left on Gemma4E4B. Version bumped to 1.2.12/20.
+  - Specs: `docs/memory/`.
+  - Decision record: `assets/plans/2026-11-20-assistant-memory-research-design.md`.
+  - Phase plans: `assets/plans/2026-11-20-memory-p1…p4b`.
+  - Follow-up plan: `assets/plans/2026-11-20-memory-chips-slash-commands-sync.md` (incl. "Follow-up 1").
+  - Release plan: `assets/plans/2026-11-20-commit-release-1.2.13-smoke-push.md`.
+  - Titan fix plan: `assets/plans/2026-11-21-slash-enter-titan-fix.md`.
+- **Approved spec deviations (carried forward):**
+  - Gate H hash = lowercase hex SHA-256 of the trimmed full `hc_` token, no pepper.
+  - `_caller_user_id` joins `public.personal_owner` + `public.users(is_active)`.
+  - Owner role `grace_memory_owner` is NOLOGIN BYPASSRLS with column grants.
+  - Privacy gate: memory is never in a tool-enabled pass; an extra tool-free pass runs if the tool pass made no call and memory is non-empty.
+  - Wikipedia with no tool call and no sources keeps "unable".
+  - Source-N follow-ups get the memory block.
+  - Date→event detection is English-only.
+  - `subject_key` uses a shared fold table plus ß→ss (`app/src/test/resources/memory/subject_key_vectors.json`).
+- **UX decisions (implemented):**
+  - **Chips:** Save / Recall / Forget (soft: INVALIDATED, `memory_forget`) / Purge (chain purge + tombstone, confirm), with DE labels.
+  - **Recall chip:** one-shot; empty submit runs `/recall` (10 newest).
+  - **`/` popup:** shows only while the composer is `^/[A-Za-z]*$`.
+    - Fixed rows: /web, /wikipedia, /health (only with a token), /remember, /recall, /forget, /purge, /history.
+    - Hidden aliases: /save, /delete, /erase, /wiki.
+    - Keys: Up/Down clamp; Tab wraps; Enter or tap applies the row; Escape hides the popup until the next edit.
+    - Applying a row selects the chip and clears the text; `/history` inserts its text instead. Rows are single-line.
+  - **Typed source prefix:** `/web|/wikipedia|/wiki|/health text` selects the source and sends the rest.
+  - **"Sync memory now"** (Advanced → Offline assistant → Memory): re-queues `changeSeq == 0` orphans (plus FORGET for invalidated ones), then syncs. A Health token save also triggers a sync.
+  - **Collapsible help** (shared `HelpSection`, collapsed by default): "How to use memory" (incl. 4 tombstone-safe Supabase SQL queries), "How to use the assistant", and Keyboard shortcuts "How to use keyboard commands".
+  - The 5 rewritten help texts are EN-only; DE falls back to English. The user accepted this.
+- **Titan Enter bug: root cause and fix** (1.2.14):
+  - Chat applied the slash row only in the raw-key `onPreviewKeyEvent`. IME Send (`KeyboardActions.onSend`), an IME-committed `"\n"` and the Activity-level fallback (`AssistantController.kt:149–152`) all bypassed it.
+  - The magic `@`/`#` panels route every path to one `submit()`.
+  - Fix: a single `enter` lambda in `AssistantChatWindow` that applies the highlighted row when the popup has rows and calls `send()` otherwise. It is wired to the raw key, `onSend`, `onValueChange` (single newline via `magic.isSingleNewlineInsertion`, only while the popup is open), and `AssistantChatState.onEnter`, registered via SideEffect and cleared via DisposableEffect for the Activity fallback.
+  - The exact Titan event (most likely IME Send) is unproven.
 - **Hard rules still in force:**
-  - No commits/pushes unless the user asks.
-  - Never use the service-role key. Never update `mcp_tokens.last_used_at`. Never touch `user_memories` or the dashboard repos (`~/genie/health_app/hf-health-dashboard` is read-only).
-  - Never log or commit tokens, `.env` values or the Supabase host. Never edit `grace_launcher.db` (memory uses `memory_mirror.db`).
-  - Never run `connectedDebugAndroidTest` on 5590. Never uninstall/clear/wipe emulators.
-  - The shared hc_ token is `~/.local/share/grace-launcher/health-mcp/valid.token`, used by 5558, 5590 and the Titan; never revoke it.
+  - No commits or pushes unless the user asks; never force-push.
+  - Never use the service-role key or update `mcp_tokens.last_used_at`. Never touch `public.user_memories` or `~/genie/health_app/hf-health-dashboard`.
+  - Never log or commit tokens, `.env` values or the Supabase host. Never edit `grace_launcher.db`.
+  - Never run `connectedDebugAndroidTest` (5590 holds retained models). Never uninstall, clear or wipe emulators.
+  - Never revoke the shared hc_ token (`~/.local/share/grace-launcher/health-mcp/valid.token`; used by 5558, 5590 and the Titan).
   - Max 2 bounded repairs per emulator failure, then stop.
-- **Gates:** H done, A done (the user applied the migrations manually and fixed `.env`), D done for 5590 and 5558 only. Any other device (e.g. Titan) needs new approval.
-- **`.env`:** has `SUPABASE_URL` (the user fixed it to the bare project URL) and `SUPABASE_ANON_KEY`. The APK embeds the URL and the anon key by design.
+- **Device approvals:** 5590 is for debug (Gemma4E4B selected) and 5558 for release. The Titan is the user's own install; the agent needs new approval to touch it.
+- **Accepted pre-existing test failures on 5590**, caused by E4B and the 1080x1440 window: `AssistantUiTest` `offlineAssistantExposesGemma4…`, `wikipediaFailuresKeepSourceCredits…`, `webCardsKeepFullText…`; `LauncherSettingsIntegrationTest.graceSettingsOpensFullScreen…`.
 
 ## Work State
 ### Completed
-- **Phase 0 recon (explorer):** call sites, BuildConfig flow, test conventions, Gate H facts, owner/RLS facts.
-- **Phase 1 ledger:** `server/supabase/grace_memory/001_schema.sql`, `002_auth.sql`, `003_functions.sql`, `APPLY-CHECKLIST.md`, and pytest suite `tests/` (uv venv, docker postgres:16). Final result 160/160.
-  - Includes the subject_key helper.
-  - Includes the security-review P2 fixes: self-supersede rejected (`:71`), cycle-safe CTEs (`UNION`), and the cross-user tombstone guard (`:152`) plus a remember-side reject.
-  - Independent review (explorer, 7/12 calls): no P0/P1.
-- **Phase 2a chat core:** `app/src/main/java/com/galaxyrio/gracelauncher/assistant/memory/` (MemoryTypes, Command, Parse, Select, Delete, Recall, Gate, Rpc, Sync) plus JVM tests.
-- **Phase 2b bridge:** `tools/memory-bridge/` (uv, mcp==1.29.1, httpx, respx, golden export). 35/35.
-- **Phase 3 Android wiring:**
-  - Room `memory_mirror.db` with FTS4, excluded in both backup XMLs.
-  - `MemoryHttp` over HttpURLConnection; BuildConfig `SUPABASE_*`; `ACCESS_NETWORK_STATE`; connectivity callback.
-  - Chips/cards/status line; EN/DE strings.
-  - Web/Wikipedia loop extracted into the new `assistant/WebTurn.kt` (deviation, behaviour kept).
-  - JVM 471/471; lintDebug, assembleDebug and assembleDebugAndroidTest PASS.
-- **Live smoke (Gate A) via bridge:** all steps PASS, including negative checks (400 `invalid_token`, 401 `42501`). Evidence: `app/build/reports/memory/live-smoke-20261120/summary.md`.
-- **Phase 4a (5590):**
-  - Version bumped to 1.2.12/20. Debug APK SHA `bad46164…6857` installed; cert verified.
-  - `MemoryMirrorDaoTest` + `MemoryBackupRulesTest` PASS (5 tests).
-  - Live device sync smoke PASS.
-  - Switched to Gemma4E4B.
-  - Opt-in `MemoryQualityTest` (`-e memoryQuality true`): subject JSON 12/12 valid, 0% fallback, type 11/12, grounded 5/5, no fabrication; median 1.1 s remember / 1.7 s chat. Noted: German input got an English subject; the long noisy input was typed as place.
-  - Evidence: `app/build/reports/memory/device-smoke-5590-20261120/summary.md`, `app/build/reports/memory/quality-e4b-20261120/`.
-- **Phase 4b (5558):**
-  - Signed release `app/build/reports/memory/release-1.2.12/GraceLauncher-1.2.12-signed.apk`, 59,724,829 B, SHA-256 `650ca6ad4a000cab534d046b40e2dbbec3aace25e398fb27b206374273828f88`, cert `7c928de3…`. v2/v3, P16 alignment, badging and DEX keeps PASS. Built from HEAD `8f89baba` with a dirty tree.
-  - Installed on 5558 with `install -r` (data, model and Health token kept).
-  - Smoke PASS: Home, chat, Web, Wikipedia, Health Live, memory round trip. The memory-aware reply was weak (paraphrased). Logcat clean, but the buffer was cleared twice, so coverage is partial.
-- `tasks.md` and the `AGENTS.md` "Current state" (Phase 4a/4b bullets) are updated by the implementers.
+- **Memory phases 0–4b:** ledger SQL + pytest, chat core, bridge (35/35), Android wiring, Gate A live smoke, 5590 debug smoke + `MemoryQualityTest`, 5558 1.2.12 release smoke. Evidence: `app/build/reports/memory/`.
+- **Follow-up (chips/slash/sync/help/SQL) and Follow-up 1** (single-line rows, `HelpSection`, collapsibles, bullet strings):
+  - JVM 486/486, pytest 165, lint and builds PASS.
+  - Coordinator reviews were clean; DE translation gap accepted.
+- **1.2.13/21:** commits `5f367b9`, `15e4406`, `9356fcd` (incl. the `README.zh-CN.md` deletion and old plans/handoffs, by user decision) and `0d9de15`. APK SHA-256 `dac2d5b9…466a`. 5558 smoke 8/8 PASS. Pushed.
+- **1.2.14/22 Titan Enter fix:**
+  - Commit `63876d5`: 5 files, +46/−10; magic code unchanged apart from an import.
+  - New tests went RED on 5590 before the fix and GREEN after: `slashImeSendAppliesHighlightedRowInsteadOfSubmitting`, `slashSingleNewlineInsertionAppliesRow`, `slashActivityEnterFallbackUsesRegisteredHandler`.
+  - JVM 486/486; lint and both debug builds PASS; 5590 `AssistantUiTest` 29 run, only the 3 accepted failures.
+  - Release: `app/build/reports/release-1.2.14/GraceLauncher-1.2.14-signed.apk`, 59,753,501 B, SHA-256 `ec5bdab8ed5b0e83fdfac99fabfbfd58ee6daeeb3bef194ee347cdc4b37767b5`, built from clean `63876d5`. v2/v3, cert, P16 and DEX keeps PASS; badging 1.2.14/22, non-debuggable.
+  - 5558 `install -r`; smoke PASS: `/wi`+Enter gave the Wikipedia chip with nothing sent, plain chat worked, Web worked on the second query, 0 crash markers.
+  - Evidence commit `9db06cc`; pushed, upstream level. Coordinator review was clean.
 
 ### Active
-- (none). Last coordinator message offered: commit, then optionally rebuild the release from that commit.
+- (none). Waiting for the user to install 1.2.14 on the Titan and test `/wi` + Enter.
 
 ### Blocked
-- **Unverified:**
-  - Titan install and smoke (needs approval)
-  - native ELF 16KB alignment
-  - visual QA (the user's job)
-  - German replies
-  - Health reply content
-  - full-run logcat coverage
-- **TDD evidence gaps:** Phase 1 slices 3–11 had a shared RED; Phase 3 per-slice RED was not captured; Phase 2b per-slice counts were not captured.
-- **Uncommitted tree:** 36+ paths uncommitted. The release artifact is not tied to a clean commit.
-- **Pre-existing unrelated changes (not from this session):** `README.zh-CN.md` deleted, `handoffs/handoff-20261118-152227-wikipedia-tdd-cleanup.md` modified, plus untracked older plans/handoffs. Do not include these in any commit without asking.
-- **Session-log leak:** the Supabase host appeared once in subagent tool output (session log only, not in any files).
+- **Unverified / open:**
+  - The Titan behaviour of the Enter fix (the 5558 smoke used a raw adb Enter, which doesn't reproduce the Titan IME path; only Compose tests cover it).
+  - Native ELF 16KB alignment.
+  - Visual QA (user's job).
+  - German replies and DE help translations.
+  - Health reply content.
+  - Memory-aware reply fidelity (weak).
+  - The Recall chip was smoke-tested only with an empty list.
+- **Smoke caveats:**
+  - Wikipedia gave a wrong Tokyo population (3.8M), with a partial-evidence notice.
+  - In the 1.2.14 smoke, the first Web query got a "request was rejected" warning (the model produced no valid query); a rephrased query worked.
+  - 5558's Room DB may still hold an invalidated test note until its next sync.
+  - A server-rejected note is re-queued and dropped on each "Sync memory now", and the outcome may say synced.
+  - A manual-SQL purge can be undone by a queued REMEMBER.
+- **Possible follow-up:** Tab or arrow keys on the Titan might also arrive via the IME (e.g. a committed `"\t"`); this is not handled in chat. The magic panel handles a single inserted Tab.
+- **TDD evidence gaps:** Phase 1 shared RED; Phase 3 per-slice RED not captured; follow-up JVM REDs were compile failures; `test_07` had no RED.
 
 ## Next Move
-1. Ask the user whether to commit the memory work (memory files only; exclude the pre-existing unrelated changes unless told otherwise). If yes, optionally rebuild and re-sign the 1.2.12 release from that commit and record the new SHA in `tasks.md`/`AGENTS.md`.
+1. The user installs the 1.2.14 APK on the Titan and confirms that `/wi` + Enter applies the chip. If it still fails, plan a content-free key/IME trace on the Titan (needs approval).
 2. **Pending, needs approval:**
-   - Titan 2 Elite install and signed-release smoke
-   - native ELF 16KB check
-   - improving memory-aware reply fidelity and German subject language (would need a new plan)
+   - Commit the Titan fix plan file.
+   - Native ELF 16KB check.
+   - DE translations of the 5 help texts.
+   - Handling IME-delivered Tab/arrow keys in chat if reported.
+   - Diagnosing the accepted 5590 test failures.
+   - Improving memory-aware reply fidelity and German subject language (new plan).
 
 ## Relevant Files
-- `docs/memory/*.md`: approved specs (Revision 2).
-- `assets/plans/2026-11-20-memory-p1-ledger.md` … `-p4b-signed-release.md`: phase plans with deviations and guardrails.
-- `server/supabase/grace_memory/`: live-applied migrations, `APPLY-CHECKLIST.md` (rollback), pytest suite.
-- `tools/memory-bridge/`: desktop stdio MCP bridge and export.
-- `app/src/main/java/com/galaxyrio/gracelauncher/assistant/memory/`: memory core plus Android adapters.
-- `app/src/main/java/com/galaxyrio/gracelauncher/assistant/AssistantController.kt`, `WebTurn.kt`, `AssistantUi.kt`, `AssistantChatState.kt`: wiring and privacy gate.
-- `app/src/androidTest/java/com/galaxyrio/gracelauncher/assistant/memory/`: DAO, backup and opt-in quality tests.
-- `app/src/test/resources/memory/subject_key_vectors.json`: shared SQL/Kotlin vectors.
-- `app/build.gradle.kts`: version 1.2.12/20, SUPABASE BuildConfig.
-- `app/build/reports/memory/`: live-smoke, device-smoke-5590, quality-e4b, release-1.2.12 evidence (git-ignored).
-- `tasks.md`, `AGENTS.md`: current state and open items.
+- `assets/plans/2026-11-21-slash-enter-titan-fix.md`: Titan Enter fix plan (untracked).
+- `assets/plans/2026-11-20-memory-chips-slash-commands-sync.md`, `assets/plans/2026-11-20-commit-release-1.2.13-smoke-push.md`: follow-up and release-procedure plans.
+- `docs/memory/*.md`, `assets/plans/2026-11-20-memory-p1…p4b`: specs and phase plans.
+- `server/supabase/grace_memory/`: migrations 001–003, `manual-delete.sql`, `APPLY-CHECKLIST.md`, pytest `tests/`.
+- `tools/memory-bridge/`: desktop MCP bridge.
+- `app/src/main/java/com/galaxyrio/gracelauncher/assistant/AssistantUi.kt`: composer, `enter` lambda, slash popup, chips, `HelpSection`, settings.
+- `assistant/AssistantChatState.kt` (`onEnter` handler), `assistant/AssistantController.kt` (Activity Enter fallback ~:149–152), `assistant/SlashCommands.kt`, `assistant/memory/`.
+- `magic/MagicCommandWindow.kt`, `magic/MagicState.kt` (`isSingleNewlineInsertion`): reference Enter pattern.
+- `app/src/main/res/values{,-de}/strings.xml`: memory, chip and help strings.
+- `app/src/androidTest/.../assistant/AssistantUiTest.kt`: slash/Enter tests incl. the 3 new IME-path tests.
+- `app/build.gradle.kts`: version 1.2.14/22.
+- `app/build/reports/release-1.2.14/`, `release-1.2.13/`, `memory/`: evidence (git-ignored).
+- `tasks.md`, `AGENTS.md`: current state (1.2.14 bullet) and open items.
