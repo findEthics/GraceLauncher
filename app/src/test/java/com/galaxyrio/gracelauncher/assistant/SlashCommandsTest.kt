@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SlashCommandsTest {
-    private val all = listOf(WEB, WIKIPEDIA, HEALTH, REMEMBER, RECALL, FORGET, PURGE, HISTORY)
+    private val all = listOf(WEB, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY)
 
     @Test fun loneSlashShowsAllRowsInFixedOrder() = assertEquals(all, slashSuggestions("/", true))
     @Test fun healthRowOnlyWithToken() = assertEquals(all - HEALTH, slashSuggestions("/", false))
@@ -19,6 +19,15 @@ class SlashCommandsTest {
         assertEquals(listOf(RECALL, REMEMBER).sortedBy { all.indexOf(it) }, slashSuggestions("/re", true))
     }
     @Test fun caseInsensitive() = assertEquals(listOf(HISTORY), slashSuggestions("/HIS", true))
+    @Test fun hyphenatedNotesReadHasNoLegacySourceAlias() {
+        assertEquals("notes-read", NOTES.token)
+        for (prefix in listOf("/notes-", "/notes-r", "/notes-read", "/NOTES-READ"))
+            assertEquals(listOf(NOTES), slashSuggestions(prefix, false, true))
+        assertEquals(ChatSource.NOTES to "question", parseSourcePrefix("/notes-read question", false, true))
+        assertNull(parseSourcePrefix("/notes question", false, true))
+        assertEquals(NOTE, slashSuggestions("/note", false, true).first())
+        assertEquals(NotesSlash(false, "x"), parseNotesSlash("/note x"))
+    }
     @Test fun healthHiddenWhenNoTokenEvenOnExactPrefix() = assertTrue(slashSuggestions("/hea", false).isEmpty())
     @Test fun noMatchOrNonTriggerIsEmpty() {
         for (s in listOf("/xyz", "", "hello", "/web ", "/web x", "/\n", "/ ", " /", "/w\n", "/1", "x/web"))

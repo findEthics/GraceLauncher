@@ -171,8 +171,9 @@ private fun MagicCommandContent(c: MagicController, s: MagicSession, apps: List<
         if (s.kind == MagicKind.Note && s.selectedNote == null) {
             val result = contactsSource.notes(s.input.text)
             notes = result.orEmpty()
-            if (result == null) s.status = resources.getString(R.string.notes_capture_unavailable)
-            else if (s.status == resources.getString(R.string.notes_capture_unavailable)) s.status = ""
+            if (result == null) s.status = resources.getString(contactsSource.notesFailure ?: R.string.notes_capture_unavailable)
+            else if (s.status == resources.getString(R.string.notes_capture_unavailable) ||
+                s.status == resources.getString(R.string.notes_app_not_verified)) s.status = ""
         } else {
             notes = emptyList()
         }
@@ -378,7 +379,7 @@ private fun MagicCommandContent(c: MagicController, s: MagicSession, apps: List<
                                 contactsSource.onCaptureToast(message)
                                 c.close()
                             }
-                            else { s.consumed = false; s.status = resources.getString(R.string.magic_capture_failed) }
+                            else { s.consumed = false; s.status = resources.getString(contactsSource.notesFailure ?: R.string.magic_capture_failed) }
                         }
                     }
                 }

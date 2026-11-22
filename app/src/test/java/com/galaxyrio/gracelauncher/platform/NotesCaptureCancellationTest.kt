@@ -2,6 +2,7 @@ package com.galaxyrio.gracelauncher.platform
 
 import android.content.ContentResolver
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -11,6 +12,7 @@ import org.junit.Test
 class NotesCaptureCancellationTest {
     private val cancellation = CancellationException("Capture cancelled")
     private val context = object : ContextWrapper(null) {
+        override fun getPackageManager(): PackageManager = throw cancellation
         override fun getContentResolver(): ContentResolver = throw cancellation
     }
 

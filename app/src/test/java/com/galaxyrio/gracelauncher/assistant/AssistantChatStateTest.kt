@@ -4,9 +4,51 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantChatStateTest {
+    @Test fun freshChatHasNoSource() {
+        val chat = AssistantChatState()
+        chat.open()
+        assertEquals(ChatSource.NONE, chat.source)
+        assertFalse(chat.webSearchEnabled)
+        chat.begin("hello", false)
+        assertEquals(ChatSource.NONE, chat.turns.single().source)
+    }
+
+    @Test fun clearResetsEverySelectedSourceToNone() {
+        for (source in ChatSource.entries) {
+            val chat = AssistantChatState().apply { this.source = source }
+            chat.begin("old", false)
+            chat.clear(); chat.open()
+            assertEquals(source.name, ChatSource.NONE, chat.source)
+            assertTrue(chat.turns.isEmpty())
+        }
+    }
+
+    @Test fun freshSharedBlockAfterClearHasNoSource() {
+        val chat = AssistantChatState().apply { source = ChatSource.WEB }
+        chat.begin("old", false)
+        chat.clear(); chat.open(); chat.show(SharedBlock("shared text", false))
+        assertEquals(ChatSource.NONE, chat.source)
+        assertEquals("shared text", chat.sharedBlock?.text)
+        assertTrue(chat.turns.isEmpty())
+    }
+
+    @Test fun healthRemovalOnlyResetsTheSelectedHealthSourceToNone() {
+        val chat = AssistantChatState().apply { source = ChatSource.HEALTH }
+        chat.healthAvailability(true)
+        assertEquals(ChatSource.HEALTH, chat.source)
+        chat.healthAvailability(false)
+        assertEquals(ChatSource.NONE, chat.source)
+        for (source in ChatSource.entries.filter { it != ChatSource.HEALTH }) {
+            chat.source = source
+            chat.healthAvailability(false)
+            assertEquals(source, chat.source)
+        }
+    }
+
     @Test fun searchSelectionIsSessionScopedAndBangIsOrdinaryChat() {
         val chat = AssistantChatState()
-        assertTrue(chat.webSearchEnabled)
+        assertFalse(chat.webSearchEnabled)
+        chat.webSearchEnabled = true
         val first = chat.begin("news", false)
         chat.searchDetails(first, listOf(WebSource("Source", "https://example.org", "text")), "warning")
         chat.update(first, "answer", complete = true, inContext = true)
@@ -23,7 +65,7 @@ class AssistantChatStateTest {
         assertFalse(chat.webSearchEnabled)
         chat.clear()
         chat.searchDetails(first, emptyList(), "late")
-        assertTrue(chat.webSearchEnabled)
+        assertFalse(chat.webSearchEnabled)
         assertTrue(chat.turns.isEmpty())
     }
     @Test fun sourceLinksAndQueriesAreValidatedAndUnicodeBoundsPreserveCharacters() {
@@ -225,7 +267,7 @@ class AssistantChatStateTest {
     }
 
     @Test fun replayIncludesNumberedHeadlinesAndDomainsAndBudgetsTheirTokens() {
-        val chat = AssistantChatState()
+        val chat = AssistantChatState().apply { source = ChatSource.WEB }
         val id = chat.begin("news", false)
         chat.searchDetails(id, listOf(WebSource("First story", "https://example.org/1", "evidence"),
             WebSource("Second story", "https://example.org/2", "evidence")), "")

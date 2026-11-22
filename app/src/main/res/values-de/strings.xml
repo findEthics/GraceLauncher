@@ -493,4 +493,35 @@
     <string name="ask_grace_remove">Geteilten Text entfernen</string>
     <string name="ask_grace_truncated">Nur die ersten %1$d Zeichen wurden verwendet.</string>
     <string name="ask_grace_link_only">Grace kann keine Links öffnen; teile stattdessen den Seitentext.</string>
+    <!-- Notes provider trust -->
+    <string name="notes_app_not_verified">Notes-App nicht verifiziert</string>
+    <!-- Notes-Assistent und bestätigte Erfassung -->
+    <string name="assistant_notes">Notes</string>
+    <string name="assistant_remove_notes">Notes-Quelle entfernen</string>
+    <string name="slash_notes">Mit /notes-read Notes lesen oder Ergänzungen vorschlagen</string>
+    <string name="slash_todo">Aufgabe sofort hinzufügen</string>
+    <string name="slash_note">Notiz sofort erstellen</string>
+    <string name="notes_not_installed">Notes ist nicht installiert</string>
+    <string name="notes_update_required">Aktualisiere Notes, damit Grace es lesen kann</string>
+    <string name="notes_read_failed">Notes konnte nicht gelesen werden</string>
+    <string name="notes_request_rejected">Notes-Anfrage abgelehnt. Nichts hinzugefügt.</string>
+    <string name="notes_write_failed">Hinzufügen fehlgeschlagen; prüfe Notes vor einem erneuten Versuch</string>
+    <string name="notes_todo_added">Zu den Aufgaben hinzugefügt</string>
+    <string name="notes_note_added">Zu Notes hinzugefügt</string>
+    <string name="notes_todo_hint">Schreibe die Aufgabe nach /todo</string>
+    <string name="notes_note_hint">Schreibe die Notiz nach /note</string>
+    <string name="notes_text_limit">Verwende höchstens 1.000 Zeichen</string>
+    <string name="notes_add_todo">Zu Aufgaben hinzufügen</string>
+    <string name="notes_new_note">Neue Notiz</string>
+    <string name="notes_append">An „%1$s“ anhängen</string>
+    <string name="notes_no_target">Keine Notiz namens „%1$s“ — eine neue wird erstellt</string>
+    <string name="notes_new_instead">Stattdessen neue Notiz</string>
+    <string name="notes_text">Text</string>
+    <string name="notes_add">Hinzufügen</string>
+    <string name="notes_adding">Wird hinzugefügt…</string>
+    <string name="notes_added">Hinzugefügt</string>
+    <string name="notes_dismissed">Verworfen</string>
+    <string name="notes_from">Aus Notes</string>
+    <string name="notes_counts">%1$d offene Aufgaben · %2$d erledigte angezeigt</string>
+    <string name="notes_listed">%1$d Notizen aufgelistet</string>
 </resources>

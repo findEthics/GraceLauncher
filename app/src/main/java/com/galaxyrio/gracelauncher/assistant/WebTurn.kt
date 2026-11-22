@@ -22,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 internal class PassSpec(
     val allowSearch: Boolean, val wiki: Boolean, val firstLookup: Boolean,
     val system: String, val transcript: List<Message>, val next: Message,
+    val notes: Boolean = false,
 )
 
 /** What the loop needs from its owner (the controller on device, a fake in JVM tests). */

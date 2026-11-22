@@ -7,7 +7,8 @@ import org.junit.Test
 class WikipediaTest {
     @Test fun sourceIsExclusiveSessionScopedAndSnapshottedWithoutEditingDraft() {
         val chat = AssistantChatState()
-        assertEquals(ChatSource.WEB, chat.source)
+        assertEquals(ChatSource.NONE, chat.source)
+        chat.source = ChatSource.WEB
         chat.begin("web", false)
         chat.draft = "keep me"
         chat.source = ChatSource.WIKIPEDIA
@@ -26,7 +27,7 @@ class WikipediaTest {
         chat.clear()
         chat.searchDetails(wiki, emptyList(), "late")
         assertTrue(chat.turns.isEmpty())
-        assertEquals(ChatSource.WEB, chat.source)
+        assertEquals(ChatSource.NONE, chat.source)
     }
 
     @Test fun topicAndLanguageAreValidatedBeforeUrlConstruction() {

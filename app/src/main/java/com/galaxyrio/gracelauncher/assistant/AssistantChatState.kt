@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 
-enum class ChatSource { WEB, WIKIPEDIA, NONE, HEALTH }
+enum class ChatSource { WEB, WIKIPEDIA, NONE, HEALTH, NOTES }
 
 internal data class ChatTurn(
     val id: Long, val request: String, val action: Boolean,
@@ -21,6 +21,8 @@ internal data class ChatTurn(
     val memoryCard: com.galaxyrio.gracelauncher.assistant.memory.MemoryCard? = null,
     /** Ask Grace turn: [request] is only the label/question; the model sees [SharedTurn.prompt]. */
     val shared: SharedTurn? = null,
+    val notesData: NotesData? = null,
+    val notesProposals: List<NotesProposal> = emptyList(),
 ) {
     /** What the model was actually sent for this turn (history replay and budgets). */
     val modelRequest get() = shared?.prompt ?: request
@@ -45,7 +47,7 @@ class AssistantChatState {
         set(value) { input = TextFieldValue(value, TextRange(value.length)) }
     internal var turns by mutableStateOf<List<ChatTurn>>(emptyList()); private set
     var contextDropped by mutableStateOf(false); private set
-    var source by mutableStateOf(ChatSource.WEB)
+    var source by mutableStateOf(ChatSource.NONE)
     /** One-shot memory action mode (separate from [source]); applies to the next submit only. */
     internal var memoryChip by mutableStateOf<com.galaxyrio.gracelauncher.assistant.memory.MemoryChip?>(null)
     /** Ask Grace: text shared from another app, held (RAM only) until a chip or typed question consumes it. */
@@ -58,10 +60,25 @@ class AssistantChatState {
     private var nextId = 0L // Never reuse an id after Close; late completions cannot enter the new chat.
 
     fun open() { visible = true }
+    internal fun healthAvailability(available: Boolean) {
+        if (!available && source == ChatSource.HEALTH) source = ChatSource.NONE
+    }
+    internal fun notesAvailability(available: Boolean) {
+        if (!available && source == ChatSource.NOTES) source = ChatSource.NONE
+    }
+    internal fun notesDetails(id: Long, data: NotesData, proposals: List<NotesProposal>, warning: String) {
+        turns = turns.map { if (it.id == id && !it.complete) it.copy(notesData = data,
+            notesProposals = proposals.map { p -> it.notesProposals.firstOrNull { old -> old.id == p.id } ?: p }, searchWarning = warning) else it }
+    }
+    internal fun notesProposal(turn: Long, id: Long) = turns.firstOrNull { it.id == turn }?.notesProposals?.firstOrNull { it.id == id }
+    internal fun notesProposal(turn: Long, proposal: NotesProposal) {
+        turns = turns.map { if (it.id == turn) it.copy(notesProposals = it.notesProposals.map { p -> if (p.id == proposal.id) proposal else p }) else it }
+    }
     fun minimize() { visible = false }
-    fun clear() { visible = false; draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.WEB; memoryChip = null; sharedBlock = null }
+    fun clear() { visible = false; draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.NONE; memoryChip = null; sharedBlock = null }
     internal fun show(block: SharedBlock) { sharedBlock = block }
-    internal fun begin(request: String, action: Boolean, memory: Boolean = false, shared: SharedTurn? = null): Long {
+    internal fun begin(request: String, action: Boolean, memory: Boolean = false, shared: SharedTurn? = null,
+        source: ChatSource = this.source): Long {
         val turn = ChatTurn(++nextId, request, action, source = if (action || memory) ChatSource.NONE else source, shared = shared)
         turns = turns + turn
         draft = ""

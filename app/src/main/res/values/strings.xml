@@ -618,6 +618,7 @@
     <string name="provider_textfree">TextFree</string>
     <string name="magic_title">Keyboard commands</string>
     <string name="notes_capture_unavailable">Notes app not available</string>
+    <string name="notes_app_not_verified">Notes app not verified</string>
     <string name="magic_todo">To-do</string>
     <string name="magic_note">Note</string>
     <string name="magic_todo_input">To-do text</string>
@@ -746,4 +747,33 @@
     <string name="ask_grace_remove">Remove shared text</string>
     <string name="ask_grace_truncated">Only the first %1$d characters were used.</string>
     <string name="ask_grace_link_only">Grace can\'t open links; share the page text instead.</string>
+    <!-- Notes assistant source and confirmed capture -->
+    <string name="assistant_notes">Notes</string>
+    <string name="assistant_remove_notes">Remove Notes source</string>
+    <string name="slash_notes">Read Notes or propose additions with /notes-read</string>
+    <string name="slash_todo">Add a to-do immediately</string>
+    <string name="slash_note">Create a note immediately</string>
+    <string name="notes_not_installed">Notes isn\'t installed</string>
+    <string name="notes_update_required">Update Notes to let Grace read it</string>
+    <string name="notes_read_failed">Couldn\'t read Notes</string>
+    <string name="notes_request_rejected">Notes request was rejected. Nothing added.</string>
+    <string name="notes_write_failed">Couldn\'t add to Notes; check Notes before trying again</string>
+    <string name="notes_todo_added">Added to To-dos</string>
+    <string name="notes_note_added">Added to Notes</string>
+    <string name="notes_todo_hint">Type the to-do after /todo</string>
+    <string name="notes_note_hint">Type the note after /note</string>
+    <string name="notes_text_limit">Use at most 1,000 characters</string>
+    <string name="notes_add_todo">Add to To-dos</string>
+    <string name="notes_new_note">New note</string>
+    <string name="notes_append">Append to “%1$s”</string>
+    <string name="notes_no_target">No note named “%1$s” — will create a new note</string>
+    <string name="notes_new_instead">New note instead</string>
+    <string name="notes_text">Text</string>
+    <string name="notes_add">Add</string>
+    <string name="notes_adding">Adding…</string>
+    <string name="notes_added">Added</string>
+    <string name="notes_dismissed">Dismissed</string>
+    <string name="notes_from">From Notes</string>
+    <string name="notes_counts">%1$d open to-dos · %2$d done shown</string>
+    <string name="notes_listed">%1$d notes listed</string>
 </resources>

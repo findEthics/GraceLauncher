@@ -1,6 +1,7 @@
 # Tool schemas use reflection; preserve tool methods and their schema metadata.
 -keep class com.galaxyrio.gracelauncher.assistant.MobileActionTools { *; }
 -keep class com.galaxyrio.gracelauncher.assistant.WebSearchTools { *; }
+-keep class com.galaxyrio.gracelauncher.assistant.NotesTools { *; }
 -keepclassmembers class * {
     @com.google.ai.edge.litertlm.Tool <methods>;
 }

@@ -118,7 +118,7 @@ class SourceFollowUpTest {
     }
 
     @Test fun chatStateShowsReusedCardsUnderTheirOriginalNumbersAndReplaysThem() {
-        val chat = AssistantChatState() // Web chip on by default for the sourced turn
+        val chat = AssistantChatState().apply { source = ChatSource.WEB }
         val earlier = chat.begin("news", false)
         chat.searchDetails(earlier, cards(6), "")
         chat.update(earlier, "Six stories [1].", complete = true, inContext = false)

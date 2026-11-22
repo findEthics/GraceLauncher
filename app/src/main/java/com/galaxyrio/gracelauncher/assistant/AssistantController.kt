@@ -2,6 +2,7 @@ package com.galaxyrio.gracelauncher.assistant
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.compose.runtime.getValue
@@ -10,6 +11,8 @@ import androidx.compose.runtime.setValue
 import com.google.ai.edge.litertlm.*
 import com.galaxyrio.gracelauncher.R
 import com.galaxyrio.gracelauncher.assistant.memory.*
+import com.galaxyrio.gracelauncher.platform.NotesCaptureContract
+import com.galaxyrio.gracelauncher.platform.NotesStatus
 import java.io.File
 import java.text.BreakIterator
 import java.time.ZonedDateTime
@@ -53,9 +56,12 @@ class AssistantController(private val context: Context, private val scope: Corou
         { chat.visible }, { cards -> chat.suggestions(cards, context.getString(R.string.memory_suggest_notice), context.getString(R.string.memory_card_save)) })
     /** The Health row/chip exist only while a token is saved; refreshed on open/resume (Advanced is another activity). */
     var healthAvailable by mutableStateOf(false); private set
+    var notesAvailable by mutableStateOf(false); private set
     fun refreshHealth() {
         healthAvailable = runCatching { healthVault.tokenSaved() }.getOrDefault(false)
-        if (!healthAvailable && chat.source == ChatSource.HEALTH) chat.source = ChatSource.WEB
+        chat.healthAvailability(healthAvailable)
+        notesAvailable = runCatching { context.packageManager.getPackageInfo("com.example.notes", 0); true }.getOrDefault(false)
+        chat.notesAvailability(notesAvailable)
     }
     private val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         enabled = prefs.getBoolean("enabled", false)
@@ -209,12 +215,13 @@ class AssistantController(private val context: Context, private val scope: Corou
         if (!enabled || busy) return
         if (chat.draft.isBlank() && chat.memoryChip != MemoryChip.RECALL) return
         // "/web x", "/wikipedia x", "/wiki x", "/health x": select that source for the session and send only "x".
-        parseSourcePrefix(chat.draft, healthAvailable)?.let { (source, rest) ->
+        parseSourcePrefix(chat.draft, healthAvailable, notesAvailable)?.let { (source, rest) ->
             chat.source = source
             chat.draft = rest
             if (rest.isBlank()) return
         }
         // Memory commands are parsed before any model call; they work without a downloaded model (subject falls back to rules).
+        parseNotesSlash(chat.draft)?.let { submitNotes(it); return }
         val command = parseMemoryCommand(chat.draft, chat.memoryChip)
         if (submitCancelsSuggestions(command)) suggestions.onSubmit() // a user message that uses the model wins; app-only commands don't
         command?.let { submitMemory(it); return }
@@ -226,7 +233,8 @@ class AssistantController(private val context: Context, private val scope: Corou
 
     /** [input] is what the model receives; [request] is the transcript label (the same text unless [shared]). */
     private fun run(input: String, request: String, shared: SharedTurn?) {
-        val source = chat.source
+        val source = if (shared == null) notesTurnSource(chat.source, notesAvailable, input, chat.turns.lastOrNull()?.request)
+            else chat.source
         // "source N" is resolved here from RAM, never by Gemma: no search, no network, whatever the chip says.
         val followUp = if (shared == null) SourceFollowUp.resolve(input, chat.turns) else null
         val health = source == ChatSource.HEALTH && followUp !is SourceFollowUp.Resolved
@@ -234,7 +242,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         val reserve = webSearch || health // Health evidence (<=1,800 tokens) shares the Web reserve.
         val id = commands.begin() ?: run { status = "Another command is finishing. Try again shortly."; return }
         check(commands.claim(id))
-        val turn = chat.begin(request, false, shared = shared)
+        val turn = chat.begin(request, false, shared = shared, source = source)
         activeTurn = turn
         busy = true
         job = scope.launch {
@@ -280,6 +288,16 @@ class AssistantController(private val context: Context, private val scope: Corou
                 }
                 val wikipediaSummaryGenerated = if (followUp is SourceFollowUp.Resolved) answerFromSavedSources(
                     input, history, followUp, webBudget, turn, id, block, onResponse)
+                else if (source == ChatSource.NOTES) {
+                    runNotesTurn(input, historyMessages(history),
+                        minOf(WEB_CONTEXT_TOKENS, webBudget - 512).coerceAtLeast(0), block,
+                        pass = ::webPass, read = { readNotes(context, it) }, propose = { call, proposalId -> proposeNotes(context, call, proposalId) },
+                        details = { data, proposals, warning -> withContext(Dispatchers.Main.immediate) {
+                            if (id == generation) chat.notesDetails(turn, data, proposals, warning)
+                        } }, response = onResponse, failureWarning = context.getString(R.string.notes_read_failed),
+                        rejectedWarning = context.getString(R.string.notes_request_rejected))
+                    false
+                }
                 else if (webSearch) inferWebChat(input, history, source = source,
                     webBudget = webBudget, onDetails = { sources, warning ->
                         withContext(Dispatchers.Main.immediate) {
@@ -308,6 +326,56 @@ class AssistantController(private val context: Context, private val scope: Corou
 
     // ---- memory-chat (slash commands / chips): parsed before any model call; the model never writes memory or picks deletes ----
 
+    private fun submitNotes(command: NotesSlash) {
+        val turn = chat.begin(chat.draft, false, memory = true)
+        val hint = when {
+            command.text.isBlank() -> if (command.todo) R.string.notes_todo_hint else R.string.notes_note_hint
+            command.text.length > 1000 -> R.string.notes_text_limit
+            else -> null
+        }
+        if (hint != null) { chat.update(turn, context.getString(hint), complete = true); return }
+        busy = true
+        job = scope.launch {
+            try {
+                var status = NotesStatus.FAILED
+                val ok = NotesCaptureContract.save(context, command.text, command.todo, null) { status = it }
+                chat.update(turn, if (ok) context.getString(if (command.todo) R.string.notes_todo_added else R.string.notes_note_added)
+                    else notesWriteWarning(status), complete = true)
+            } finally { busy = false }
+        }
+    }
+
+    private fun notesWriteWarning(status: NotesStatus) = if (status == NotesStatus.FAILED)
+        context.getString(R.string.notes_write_failed) else notesWarning(context, status)
+
+    internal fun editNotesProposal(turn: Long, id: Long, text: String, newNote: Boolean) {
+        val p = chat.notesProposal(turn, id) ?: return
+        if (p.state !in listOf(NotesProposal.State.PENDING, NotesProposal.State.FAILED)) return
+        chat.notesProposal(turn, p.copy(text = text, newNote = newNote, error = ""))
+    }
+    internal fun dismissNotesProposal(turn: Long, id: Long) {
+        val p = chat.notesProposal(turn, id) ?: return
+        if (p.state in listOf(NotesProposal.State.PENDING, NotesProposal.State.FAILED))
+            chat.notesProposal(turn, p.copy(state = NotesProposal.State.DISMISSED))
+    }
+    internal fun addNotesProposal(turn: Long, id: Long) {
+        val adding = chat.notesProposal(turn, id)?.start() ?: return
+        chat.notesProposal(turn, adding) // synchronous guard: double taps cannot enqueue a second write
+        scope.launch {
+            if (chat.notesProposal(turn, id) !== adding) return@launch
+            var status = NotesStatus.FAILED
+            val ok = NotesCaptureContract.save(context, adding.text.trim(), adding.todo,
+                if (adding.newNote) null else adding.target?.id) { status = it }
+            if (chat.notesProposal(turn, id) === adding) chat.notesProposal(turn,
+                adding.copy(state = if (ok) NotesProposal.State.ADDED else NotesProposal.State.FAILED,
+                    error = if (ok) "" else notesWriteWarning(status)))
+        }
+    }
+    internal fun openNotes() {
+        if (NotesCaptureContract.verify(context) != NotesStatus.OK) return
+        context.packageManager.getLaunchIntentForPackage("com.example.notes")?.let { runCatching { context.startActivity(it) } }
+    }
+
     /** Prefetch block for tool-free passes; "" on any failure so memory can never break a reply. Built fresh per turn, never stored. */
     private suspend fun memoryBlockFor(input: String, maxTokens: Int): String =
         withContext(Dispatchers.IO) { runCatching { memory.turns.block(input, maxTokens) }.getOrDefault("") }
@@ -318,12 +386,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     private suspend fun inferOnce(prompt: String, system: String): String? {
         if (!ready()) return null
         var out: String? = null
-        try {
-            inferChat(prompt, emptyList(), { out = it }, system)
-        } catch (e: CancellationException) {
-            runCatching { conversation?.cancelProcess() }
-            throw e
-        }
+        inferChat(prompt, emptyList(), { out = it }, system) // cancellation is handled by withConversation
         return out
     }
 
@@ -449,22 +512,32 @@ class AssistantController(private val context: Context, private val scope: Corou
                 ))), maxOutputToken = 256,
                 samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0, seed = 0),
             ))
-            conversation = current
-            try {
+            withConversation(current) { gen ->
                 var calls: List<ToolCall> = emptyList()
-                current.sendMessageAsync("Current local date and time: ${ZonedDateTime.now()}. User request: $text").collect { message ->
+                current.stream(Message.user("Current local date and time: ${ZonedDateTime.now()}. User request: $text"), gen).collect { message ->
                     if (message.toolCalls.isNotEmpty()) calls = calls + message.toolCalls
                 }
                 currentCoroutineContext().ensureActive()
                 lastTokenCount = current.getTokenCount()
                 require(calls.size == 1) { "Expected exactly one action" }
                 calls.single()
-            } finally { conversation = null; current.close() }
+            }
         }
         return when (call.name) {
             "run_js" -> AlarmSkillRunner(context).execute(AlarmSkillInvocation.fromToolCall(call.name, call.arguments))
             "createAlarm" -> throw IllegalArgumentException("Alarms must use the bundled set-alarm skill.")
             else -> MobileAction.fromToolCall(call.name, call.arguments)
+        }
+    }
+
+    /** Publishes [current] for foreground Stop, and on exit (including cancellation) stops native generation before closing it. */
+    private suspend fun <T> withConversation(current: Conversation, block: suspend (Generation) -> T): T {
+        conversation = current
+        val gen = Generation()
+        try { return block(gen) } finally {
+            conversation = null
+            if (!releaseConversation(gen.inFlight, current::cancelProcess, { gen.done.await() }, current::close))
+                Log.w("AssistantController", "Abandoned a conversation whose native generation did not stop in time")
         }
     }
 
@@ -478,12 +551,11 @@ class AssistantController(private val context: Context, private val scope: Corou
             maxOutputToken = CHAT_OUTPUT_TOKENS, extraContext = selected.extraContext,
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0, seed = 0),
         ))
-        conversation = current
-        try {
+        withConversation(current) { gen ->
             require(current.getTokenCount() + estimateTokens(text) + CHAT_OUTPUT_TOKENS + 64 < CONTEXT_TOKENS)
             var response = ""
             onResponse(response) // Replace a partial GPU reply if CPU fallback is necessary.
-            current.sendMessageAsync(text).collect { message ->
+            current.stream(Message.user(text), gen).collect { message ->
                 require(message.toolCalls.isEmpty()) { "Chat cannot call tools" }
                 response += message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
                 onResponse(stripThinking(response))
@@ -492,7 +564,7 @@ class AssistantController(private val context: Context, private val scope: Corou
             // Leaked tool-call markup in a tool-free reply fails closed (generic failure, never shown).
             onResponse(requireNotNull(cleanModelText(response)) { "Chat produced tool-call text" })
             lastTokenCount = current.getTokenCount()
-        } finally { conversation = null; current.close() }
+        }
     }
 
     /** Tool-free answer from the saved excerpts of earlier sources; their cards return under their original numbers. */
@@ -520,18 +592,17 @@ class AssistantController(private val context: Context, private val scope: Corou
             initialMessages = historyMessages(history), maxOutputToken = CHAT_OUTPUT_TOKENS, extraContext = selected.extraContext,
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0, seed = 0),
         ))
-        conversation = current
-        try {
+        withConversation(current) { gen ->
             requireWebContextFits(current.getTokenCount(), estimateTokens(content))
             val reply = WebReplyBuffer()
-            current.sendMessageAsync(content).collect { message ->
+            current.stream(Message.user(content), gen).collect { message ->
                 require(message.toolCalls.isEmpty()) { "Saved-source chat cannot call tools" }
                 reply.append(message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text })
             }
             currentCoroutineContext().ensureActive()
             lastTokenCount = current.getTokenCount()
             requireNotNull(cleanModelText(reply.result())) { "Chat produced tool-call text" }
-        } finally { conversation = null; current.close() }
+        }
     }
 
     private fun historyMessages(history: List<ChatTurn>) = history.flatMap {
@@ -557,25 +628,25 @@ class AssistantController(private val context: Context, private val scope: Corou
         WebTurnEnv(selected, { context.getString(it) }, { spec ->
             if (inferStep != null) inferStep(spec.transcript, spec.next, spec.allowSearch) else webPass(spec)
         }),
-        text, history, historyMessages(history), search, onDetails, webBudget, source, wikipediaReader, memoryBlock, onResponse,
+        // Notes history must not influence a third-party search query.
+        text, history, historyMessages(history.filter { it.source != ChatSource.NOTES }), search, onDetails, webBudget, source, wikipediaReader, memoryBlock, onResponse,
     )
 
     private suspend fun webPass(spec: PassSpec): Message = withEngine(selected) {
         val current = engine!!.createConversation(ConversationConfig(
-            tools = if (!spec.allowSearch) emptyList() else if (spec.wiki) listOf(tool(WikipediaSearch.tools(firstLookup = spec.firstLookup))) else listOf(tool(WebSearchTools())), automaticToolCalling = false,
+            tools = if (!spec.allowSearch) emptyList() else if (spec.notes) listOf(tool(NotesTools())) else if (spec.wiki) listOf(tool(WikipediaSearch.tools(firstLookup = spec.firstLookup))) else listOf(tool(WebSearchTools())), automaticToolCalling = false,
             systemInstruction = Contents.of(listOf(Content.Text(spec.system))),
             initialMessages = spec.transcript, maxOutputToken = CHAT_OUTPUT_TOKENS, extraContext = selected.extraContext,
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0, seed = 0),
         ))
-        conversation = current
-        try {
+        withConversation(current) { gen ->
             val incoming = spec.next.contents.contents.filterIsInstance<Content.Text>().sumOf { estimateTokens(it.text) } +
                 spec.next.contents.contents.filterIsInstance<Content.ToolResponse>().sumOf { estimateTokens(it.response.toString()) }
             val tokens = current.getTokenCount()
             requireWebContextFits(tokens, incoming)
             val response = WebReplyBuffer()
             val calls = mutableListOf<ToolCall>()
-            current.sendMessageAsync(spec.next).collect { message ->
+            current.stream(spec.next, gen).collect { message ->
                 calls += message.toolCalls
                 response.append(message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text })
                 // Buffer all web output (never streamed): a tool-enabled draft may still be discarded by the memory privacy gate.
@@ -583,7 +654,7 @@ class AssistantController(private val context: Context, private val scope: Corou
             currentCoroutineContext().ensureActive()
             lastTokenCount = current.getTokenCount()
             Message.model(Contents.of(listOf(Content.Text(stripThinking(response.result())))), calls)
-        } finally { conversation = null; current.close() }
+        }
     }
 
     private fun startEngine(model: AssistantModel, gpu: Boolean): Engine {
@@ -661,6 +732,10 @@ class AssistantController(private val context: Context, private val scope: Corou
         }
 
         internal fun historySourceTokens(history: List<ChatTurn>, turn: ChatTurn): Int {
+            if (turn.source == ChatSource.NOTES) {
+                if (turn != history.lastOrNull { it.source == ChatSource.NOTES && !it.action }) return 48
+                return minOf(480, (MAX_HISTORY_CONTEXT_TOKENS - estimateTokens(turn.modelRequest) - estimateTokens(turn.response) - 96).coerceAtLeast(0))
+            }
             if (turn != history.lastOrNull { it.sources.isNotEmpty() && !it.action }) return 48
             if (turn.source != ChatSource.WEB) return 120
             val desired = maxOf(120, minOf(480, turn.sources.size * 48))
@@ -670,6 +745,19 @@ class AssistantController(private val context: Context, private val scope: Corou
         }
 
         internal fun historyResponse(turn: ChatTurn, sourceTokens: Int = 120): String {
+            if (turn.source == ChatSource.NOTES) {
+                val proposals = turn.notesProposals.joinToString("\n") { p ->
+                    val state = when (p.state) {
+                        NotesProposal.State.ADDED -> "added"
+                        NotesProposal.State.DISMISSED -> "dismissed"
+                        NotesProposal.State.FAILED -> "failed, not confirmed"
+                        else -> "proposed, not added"
+                    }
+                    "${if (p.todo) "To-do" else "Note"}: $state — ${p.text}"
+                }
+                val summary = "[Earlier Notes data — may be outdated]\n" + proposals + "\n" + turn.notesData?.evidence.orEmpty()
+                return turn.response + "\n" + boundedNotesEvidence(summary, sourceTokens)
+            }
             if (turn.source == ChatSource.WIKIPEDIA) {
                 val attribution = if (turn.sources.isEmpty()) "" else "\nWikipedia contributors; " +
                     (if (turn.showWikipediaSummaryAttribution) "generated/adapted; " else "") + "CC BY-SA 4.0."

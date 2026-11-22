@@ -102,6 +102,9 @@ class AssistantUiTest {
         compose.setContent { MaterialTheme {
             AssistantChatWindow(chat, false, true, "", onSend = { chat.begin(chat.draft, false) }, onStop = {}, onClose = chat::clear)
         } }
+        compose.onNodeWithTag("assistant_web_chip").assertDoesNotExist()
+        compose.onNodeWithTag("assistant_tools").performClick()
+        compose.onNodeWithTag("assistant_web_search_option").assertIsOff().performClick()
         compose.onNodeWithTag("assistant_web_chip").assertIsSelected()
         compose.onNodeWithTag("assistant_tools").performClick()
         compose.onNodeWithTag("assistant_web_search_option").assertIsOn()
@@ -128,7 +131,7 @@ class AssistantUiTest {
             assertFalse(chat.webSearchEnabled)
             chat.clear(); chat.open()
         }
-        compose.onNodeWithTag("assistant_web_chip").assertIsSelected()
+        compose.onNodeWithTag("assistant_web_chip").assertDoesNotExist()
     }
 
     @Test fun searchFailureWarningAndStructuredSourcesRemainVisible() {

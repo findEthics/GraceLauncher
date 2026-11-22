@@ -233,10 +233,13 @@ class ModelMatrixTest {
         compose.waitUntil(10_000) { assistant.homeShortcutEligible }
         compose.onNodeWithTag("assistant_chat_button").performClick()
         stage = "Choose $source chip"
-        if (source == ChatSource.NONE) compose.onNodeWithTag("assistant_web_chip").performClick()
-        else if (source != ChatSource.WEB) {
+        if (source != ChatSource.NONE) {
             compose.onNodeWithTag("assistant_tools").performClick()
-            compose.onNodeWithTag(if (source == ChatSource.HEALTH) "assistant_health_option" else "assistant_wikipedia_option").performClick()
+            compose.onNodeWithTag(when (source) {
+                ChatSource.WEB -> "assistant_web_search_option"
+                ChatSource.HEALTH -> "assistant_health_option"
+                else -> "assistant_wikipedia_option"
+            }).performClick()
         }
     }
 

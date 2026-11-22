@@ -81,7 +81,9 @@ internal fun AssistantChat(assistant: AssistantController) {
     AssistantChatWindow(assistant.chat, assistant.busy, assistant.canCancel, assistant.status,
         onSend = assistant::submit, onStop = assistant::cancel, onClose = assistant::closeChat,
         onFocus = assistant::composerFocusChanged, healthAvailable = assistant.healthAvailable, memoryActions = assistant.memoryActions,
-        onShared = assistant::submitShared)
+        onShared = assistant::submitShared, notesAvailable = assistant.notesAvailable,
+        onNotesEdit = assistant::editNotesProposal, onNotesAdd = assistant::addNotesProposal,
+        onNotesDismiss = assistant::dismissNotesProposal, onNotesOpen = assistant::openNotes)
 }
 
 private fun memoryChipLabel(chip: MemoryChip) = when (chip) {
@@ -103,6 +105,7 @@ private fun SlashCommand.source(): ChatSource? = when (this) {
     SlashCommand.WEB -> ChatSource.WEB
     SlashCommand.WIKIPEDIA -> ChatSource.WIKIPEDIA
     SlashCommand.HEALTH -> ChatSource.HEALTH
+    SlashCommand.NOTES -> ChatSource.NOTES
     else -> null
 }
 
@@ -110,6 +113,9 @@ private fun SlashCommand.description() = when (this) {
     SlashCommand.WEB -> R.string.slash_web
     SlashCommand.WIKIPEDIA -> R.string.slash_wikipedia
     SlashCommand.HEALTH -> R.string.slash_health
+    SlashCommand.NOTES -> R.string.slash_notes
+    SlashCommand.NOTE -> R.string.slash_note
+    SlashCommand.TODO -> R.string.slash_todo
     SlashCommand.REMEMBER -> R.string.slash_remember
     SlashCommand.RECALL -> R.string.slash_recall
     SlashCommand.FORGET -> R.string.slash_forget
@@ -124,13 +130,14 @@ private fun applySlash(chat: AssistantChatState, command: SlashCommand) {
     when {
         source != null -> { chat.source = source; chat.draft = "" }
         chip != null -> { chat.memoryChip = chip; chat.draft = "" }
-        else -> chat.draft = "/history "
+        else -> chat.draft = "/${command.token} "
     }
 }
 
 private fun sourceLabel(source: ChatSource) = when (source) {
     ChatSource.WIKIPEDIA -> R.string.assistant_wikipedia
     ChatSource.HEALTH -> R.string.assistant_health
+    ChatSource.NOTES -> R.string.assistant_notes
     else -> R.string.assistant_web_search
 }
 
@@ -139,6 +146,9 @@ internal fun AssistantChatWindow(
     chat: AssistantChatState, busy: Boolean, canCancel: Boolean, status: String,
     onSend: () -> Unit, onStop: () -> Unit, onClose: () -> Unit, onFocus: (Boolean) -> Unit = {}, healthAvailable: Boolean = false,
     memoryActions: MemoryActions = MemoryActions.None, onShared: (SharedAction) -> Unit = {},
+    notesAvailable: Boolean = false,
+    onNotesEdit: (Long, Long, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onNotesAdd: (Long, Long) -> Unit = { _, _ -> }, onNotesDismiss: (Long, Long) -> Unit = { _, _ -> }, onNotesOpen: () -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val focus = remember { FocusRequester() }
@@ -154,13 +164,14 @@ internal fun AssistantChatWindow(
     val removeWebDescription = stringResource(R.string.assistant_remove_web_search)
     val removeWikipediaDescription = stringResource(R.string.assistant_remove_wikipedia)
     val removeHealthDescription = stringResource(R.string.assistant_remove_health)
+    val removeNotesDescription = stringResource(R.string.assistant_remove_notes)
     val toolsDescription = stringResource(R.string.assistant_tools)
     val uriHandler = LocalUriHandler.current
     var toolsExpanded by remember { mutableStateOf(false) }
     // Both reset on any text edit, so Escape hides the popup only until the next keystroke.
     var slashDismissed by remember(chat.draft) { mutableStateOf(false) }
     var slashIndex by remember(chat.draft) { mutableIntStateOf(0) }
-    val slashRows = if (slashDismissed) emptyList() else slashSuggestions(chat.draft, healthAvailable)
+    val slashRows = if (slashDismissed) emptyList() else slashSuggestions(chat.draft, healthAvailable, notesAvailable)
     val slashSelected = slashIndex.coerceIn(0, (slashRows.size - 1).coerceAtLeast(0))
     val slashDescription = stringResource(R.string.slash_popup)
     // Every Enter path (raw key, IME Send, IME-committed newline, Activity fallback) applies the highlighted row first, like the magic panels.
@@ -206,6 +217,17 @@ internal fun AssistantChatWindow(
                                     Modifier.testTag("assistant_response:${turn.id}"))
                                 turn.healthCard?.let { HealthStatusCard(turn.id, it) }
                                 turn.memoryCard?.let { MemoryCardView(turn.id, it, memoryActions) }
+                                turn.notesData?.takeIf { it.successful }?.let { data ->
+                                    OutlinedCard(onClick = onNotesOpen, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("assistant_notes_card:${turn.id}")) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            Text(stringResource(R.string.notes_from), style = MaterialTheme.typography.titleSmall)
+                                            if (data.tasksRead) Text(stringResource(R.string.notes_counts, data.open, data.done), style = MaterialTheme.typography.bodySmall)
+                                            data.listed?.let { Text(stringResource(R.string.notes_listed, it), style = MaterialTheme.typography.bodySmall) }
+                                            data.titles.forEach { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
+                                        }
+                                    }
+                                }
+                                turn.notesProposals.forEach { p -> NotesProposalCard(turn.id, p, onNotesEdit, onNotesAdd, onNotesDismiss) }
                                 if (turn.webSearch && turn.complete && turn.inContext && turn.response.isNotBlank() &&
                                     turn.searchWarning.isBlank() && turn.sources.isNotEmpty()) {
                                     Text(pluralStringResource(R.plurals.assistant_web_results_disclosure, turn.sources.size, turn.sources.size),
@@ -248,8 +270,8 @@ internal fun AssistantChatWindow(
                     if (chat.source != ChatSource.NONE) InputChip(selected = true,
                         onClick = { chat.source = ChatSource.NONE },
                         label = { Text(stringResource(sourceLabel(chat.source))) }, trailingIcon = { Text("×") },
-                        modifier = Modifier.testTag(when (chat.source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; else -> "assistant_web_chip" })
-                            .semantics { contentDescription = when (chat.source) { ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; else -> removeWebDescription } })
+                        modifier = Modifier.testTag(when (chat.source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; ChatSource.NOTES -> "assistant_notes_chip"; else -> "assistant_web_chip" })
+                            .semantics { contentDescription = when (chat.source) { ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; ChatSource.NOTES -> removeNotesDescription; else -> removeWebDescription } })
                 }
                 if (slashRows.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("assistant_slash_popup")
                     .semantics { contentDescription = slashDescription }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -317,11 +339,13 @@ internal fun AssistantChatWindow(
                             }
                             DropdownMenu(expanded = toolsExpanded, onDismissRequest = { toolsExpanded = false },
                                 shape = RoundedCornerShape(28.dp), modifier = Modifier.testTag("assistant_tools_menu")) {
-                                for (source in listOf(ChatSource.WEB, ChatSource.WIKIPEDIA) + if (healthAvailable) listOf(ChatSource.HEALTH) else emptyList()) {
+                                for (source in listOf(ChatSource.WEB, ChatSource.WIKIPEDIA) +
+                                    (if (healthAvailable) listOf(ChatSource.HEALTH) else emptyList()) +
+                                    (if (notesAvailable) listOf(ChatSource.NOTES) else emptyList())) {
                                     DropdownMenuItem(text = { Text(stringResource(sourceLabel(source))) },
                                         leadingIcon = { Checkbox(checked = chat.source == source, onCheckedChange = null) },
                                         onClick = { chat.source = if (chat.source == source) ChatSource.NONE else source; toolsExpanded = false },
-                                        modifier = Modifier.testTag(when (source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_option"; ChatSource.HEALTH -> "assistant_health_option"; else -> "assistant_web_search_option" }).semantics {
+                                        modifier = Modifier.testTag(when (source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_option"; ChatSource.HEALTH -> "assistant_health_option"; ChatSource.NOTES -> "assistant_notes_option"; else -> "assistant_web_search_option" }).semantics {
                                             role = Role.Checkbox; toggleableState = ToggleableState(chat.source == source)
                                         })
                                 }
@@ -404,6 +428,50 @@ private fun HealthStatusCard(turnId: Long, card: HealthCard) {
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp).testTag("assistant_health_expand:$turnId")) {
                     Text(stringResource(if (expanded) R.string.assistant_health_details_hide else R.string.assistant_health_details_show))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotesProposalCard(turn: Long, p: NotesProposal, edit: (Long, Long, String, Boolean) -> Unit,
+    add: (Long, Long) -> Unit, dismiss: (Long, Long) -> Unit) {
+    val editable = p.state in listOf(NotesProposal.State.PENDING, NotesProposal.State.FAILED)
+    val label = when {
+        p.todo -> stringResource(R.string.notes_add_todo)
+        p.target != null && !p.newNote -> stringResource(R.string.notes_append, p.target.title)
+        else -> stringResource(R.string.notes_new_note)
+    }
+    val cancel = stringResource(R.string.assistant_cancel)
+    Surface(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("assistant_notes_proposal:$turn:${p.id}"),
+        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                if (editable) IconButton(onClick = { dismiss(turn, p.id) }, modifier = Modifier.semantics { contentDescription = cancel }) { Text("×") }
+            }
+            if (p.requestedTitle != null && p.target == null) Text(stringResource(R.string.notes_no_target, p.requestedTitle), style = MaterialTheme.typography.bodySmall)
+            if (editable) {
+                val description = stringResource(R.string.notes_text)
+                OutlinedTextField(p.text, { edit(turn, p.id, it, p.newNote) }, label = { Text(description) }, maxLines = 5,
+                    modifier = Modifier.fillMaxWidth().testTag("assistant_notes_text:$turn:${p.id}").semantics { contentDescription = description })
+                if (p.target != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.notes_new_instead), Modifier.weight(1f))
+                    val newInstead = stringResource(R.string.notes_new_instead)
+                    Switch(p.newNote, { edit(turn, p.id, p.text, it) }, modifier = Modifier.testTag("assistant_notes_new:$turn:${p.id}").semantics { contentDescription = newInstead })
+                }
+                if (p.text.length > 1000) Text(stringResource(R.string.notes_text_limit), color = MaterialTheme.colorScheme.error)
+                if (p.error.isNotBlank()) Text(p.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { add(turn, p.id) }, enabled = p.text.isNotBlank() && p.text.length <= 1000,
+                    modifier = Modifier.testTag("assistant_notes_add:$turn:${p.id}")) { Text(stringResource(R.string.notes_add)) }
+            } else {
+                Text(p.text, style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(when (p.state) {
+                    NotesProposal.State.ADDING -> R.string.notes_adding
+                    NotesProposal.State.ADDED -> R.string.notes_added
+                    else -> R.string.notes_dismissed
+                }))
             }
         }
     }

@@ -5,7 +5,7 @@ import org.junit.Test
 
 class WebFollowUpTest {
     @Test fun shortFollowUpRetainsPreviousAnswerAndNumberedSources() {
-        val chat = AssistantChatState()
+        val chat = AssistantChatState().apply { source = ChatSource.WEB }
         val id = chat.begin("what's the population of Tokyo", false)
         chat.searchDetails(id, listOf(WebSource("Tokyo Population", "https://example.org/tokyo", "evidence")), "")
         chat.update(id, "Tokyo has a large metropolitan population. ".repeat(5), complete = true, inContext = true)
@@ -31,7 +31,7 @@ class WebFollowUpTest {
     }
 
     @Test fun tenDisplayedSourcesKeepTheirNumberAndDomainMappingForFollowUps() {
-        val chat = AssistantChatState()
+        val chat = AssistantChatState().apply { source = ChatSource.WEB }
         val id = chat.begin("news today", false)
         val sources = List(10) { index -> WebSource("Story $index", "https://source$index.example/story", "evidence") }
         chat.searchDetails(id, sources, "")
