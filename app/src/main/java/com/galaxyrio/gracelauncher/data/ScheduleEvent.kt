@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 
 data class ScheduleEvent(
     val id: Long,
@@ -15,6 +16,10 @@ data class ScheduleEvent(
     val location: String?,
     val calendarColor: Int?,
 )
+
+/** Collapses the same event mirrored by several calendars; keeps the first row. shortcut: same-named same-time distinct events collapse too. */
+fun distinctScheduleEvents(events: List<ScheduleEvent>): List<ScheduleEvent> =
+    events.distinctBy { listOf(it.title.trim().lowercase(Locale.ROOT), it.startsAt, it.endsAt, it.isAllDay) }
 
 enum class CountdownUnit { LessThanMinute, Minutes, Hours, Days, Ongoing, AllDay }
 

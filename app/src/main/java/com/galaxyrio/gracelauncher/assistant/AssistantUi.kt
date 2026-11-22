@@ -2,6 +2,13 @@ package com.galaxyrio.gracelauncher.assistant
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -141,6 +148,17 @@ private fun sourceLabel(source: ChatSource) = when (source) {
     else -> R.string.assistant_web_search
 }
 
+// 5 rows: 48.dp min row height, 4.dp spacing, 4.dp vertical padding each side.
+private val SlashListMaxHeight = (5 * 48 + 4 * 4 + 8).dp
+
+/** Slash-row style highlight for the keyboard-focused, hovered or pressed menu row. */
+@Composable
+private fun Modifier.highlightWhenActive(interaction: MutableInteractionSource): Modifier {
+    val active = interaction.collectIsFocusedAsState().value || interaction.collectIsHoveredAsState().value ||
+        interaction.collectIsPressedAsState().value
+    return background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(20.dp))
+}
+
 @Composable
 internal fun AssistantChatWindow(
     chat: AssistantChatState, busy: Boolean, canCancel: Boolean, status: String,
@@ -167,13 +185,33 @@ internal fun AssistantChatWindow(
     val removeNotesDescription = stringResource(R.string.assistant_remove_notes)
     val toolsDescription = stringResource(R.string.assistant_tools)
     val uriHandler = LocalUriHandler.current
-    var toolsExpanded by remember { mutableStateOf(false) }
+    // Ctrl+O / Ctrl+I; true = handled (down incl. repeats, and up, are consumed so nothing else sees the key).
+    val handleShortcut: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { event ->
+        val shortcut = chatShortcut(event.nativeKeyEvent.keyCode, event.isCtrlPressed, event.isAltPressed, event.isMetaPressed)
+        if (shortcut != null && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+            val closing = chat.toolsMenuOpen
+            chat.applyShortcut(shortcut)
+            if (closing && !chat.toolsMenuOpen) focus.requestFocus()
+        }
+        shortcut != null
+    }
+    val slashListState = rememberLazyListState()
     // Both reset on any text edit, so Escape hides the popup only until the next keystroke.
     var slashDismissed by remember(chat.draft) { mutableStateOf(false) }
     var slashIndex by remember(chat.draft) { mutableIntStateOf(0) }
     val slashRows = if (slashDismissed) emptyList() else slashSuggestions(chat.draft, healthAvailable, notesAvailable)
     val slashSelected = slashIndex.coerceIn(0, (slashRows.size - 1).coerceAtLeast(0))
     val slashDescription = stringResource(R.string.slash_popup)
+    LaunchedEffect(chat.draft, slashDismissed) { slashListState.scrollToItem(0) } // new filter: back to the top
+    LaunchedEffect(slashSelected, slashRows.size) {
+        val info = slashListState.layoutInfo
+        val fully = info.visibleItemsInfo.filter { it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
+        if (slashRows.isNotEmpty() && fully.none { it.index == slashSelected }) {
+            // Rows are uniform (min 48.dp, one-line description), so the selected row goes last or first of the 5 visible.
+            if (fully.isNotEmpty() && slashSelected > fully.last().index) slashListState.scrollToItem((slashSelected - 4).coerceAtLeast(0))
+            else slashListState.scrollToItem(slashSelected)
+        }
+    }
     // Every Enter path (raw key, IME Send, IME-committed newline, Activity fallback) applies the highlighted row first, like the magic panels.
     val enter = { if (slashRows.isNotEmpty()) applySlash(chat, slashRows[slashSelected]) else send() }
     SideEffect { chat.onEnter = enter }
@@ -273,9 +311,10 @@ internal fun AssistantChatWindow(
                         modifier = Modifier.testTag(when (chat.source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; ChatSource.NOTES -> "assistant_notes_chip"; else -> "assistant_web_chip" })
                             .semantics { contentDescription = when (chat.source) { ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; ChatSource.NOTES -> removeNotesDescription; else -> removeWebDescription } })
                 }
-                if (slashRows.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("assistant_slash_popup")
-                    .semantics { contentDescription = slashDescription }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    slashRows.forEachIndexed { index, command ->
+                if (slashRows.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = SlashListMaxHeight).padding(vertical = 4.dp)
+                    .testTag("assistant_slash_popup").semantics { contentDescription = slashDescription },
+                    state = slashListState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    itemsIndexed(slashRows) { index, command ->
                         val description = stringResource(command.description())
                         Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().semantics { selected = index == slashSelected },
                             color = if (index == slashSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
@@ -303,6 +342,7 @@ internal fun AssistantChatWindow(
                             else { if (event.type == KeyEventType.KeyUp) onClose(); true }
                         }
                         .testTag("assistant_chat_input").onPreviewKeyEvent { event ->
+                            if (handleShortcut(event)) return@onPreviewKeyEvent true
                             val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
                             val popupKey = slashRows.isNotEmpty() && (event.key == Key.DirectionUp || event.key == Key.DirectionDown ||
                                 event.key == Key.Tab || event.key == Key.Escape || (isEnter && !event.isShiftPressed))
@@ -334,27 +374,34 @@ internal fun AssistantChatWindow(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { enter() }),
                     leadingIcon = {
                         Box {
-                            IconButton(onClick = { toolsExpanded = true }, modifier = Modifier.testTag("assistant_tools")) {
-                                Text("+", Modifier.semantics { contentDescription = toolsDescription }, style = MaterialTheme.typography.titleLarge)
+                            IconButton(onClick = { chat.toolsMenuOpen = true }, modifier = Modifier.testTag("assistant_tools")) {
+                                Icon(painterResource(R.drawable.ic_assistant_add), contentDescription = toolsDescription,
+                                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                             }
-                            DropdownMenu(expanded = toolsExpanded, onDismissRequest = { toolsExpanded = false },
-                                shape = RoundedCornerShape(28.dp), modifier = Modifier.testTag("assistant_tools_menu")) {
+                            DropdownMenu(expanded = chat.toolsMenuOpen, onDismissRequest = { chat.toolsMenuOpen = false },
+                                shape = RoundedCornerShape(28.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.onPreviewKeyEvent(handleShortcut).testTag("assistant_tools_menu")) {
                                 for (source in listOf(ChatSource.WEB, ChatSource.WIKIPEDIA) +
                                     (if (healthAvailable) listOf(ChatSource.HEALTH) else emptyList()) +
                                     (if (notesAvailable) listOf(ChatSource.NOTES) else emptyList())) {
+                                    val interaction = remember { MutableInteractionSource() }
                                     DropdownMenuItem(text = { Text(stringResource(sourceLabel(source))) },
                                         leadingIcon = { Checkbox(checked = chat.source == source, onCheckedChange = null) },
-                                        onClick = { chat.source = if (chat.source == source) ChatSource.NONE else source; toolsExpanded = false },
-                                        modifier = Modifier.testTag(when (source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_option"; ChatSource.HEALTH -> "assistant_health_option"; ChatSource.NOTES -> "assistant_notes_option"; else -> "assistant_web_search_option" }).semantics {
+                                        onClick = { chat.source = if (chat.source == source) ChatSource.NONE else source; chat.toolsMenuOpen = false },
+                                        interactionSource = interaction,
+                                        modifier = Modifier.highlightWhenActive(interaction).testTag(when (source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_option"; ChatSource.HEALTH -> "assistant_health_option"; ChatSource.NOTES -> "assistant_notes_option"; else -> "assistant_web_search_option" }).semantics {
                                             role = Role.Checkbox; toggleableState = ToggleableState(chat.source == source)
                                         })
                                 }
                                 HorizontalDivider()
                                 for (chip in MemoryChip.entries) {
+                                    val interaction = remember { MutableInteractionSource() }
                                     DropdownMenuItem(text = { Text(stringResource(memoryChipLabel(chip))) },
                                         leadingIcon = { Checkbox(checked = chat.memoryChip == chip, onCheckedChange = null) },
-                                        onClick = { chat.memoryChip = if (chat.memoryChip == chip) null else chip; toolsExpanded = false },
-                                        modifier = Modifier.testTag("assistant_memory_option_${chip.name.lowercase()}").semantics {
+                                        onClick = { chat.memoryChip = if (chat.memoryChip == chip) null else chip; chat.toolsMenuOpen = false },
+                                        interactionSource = interaction,
+                                        modifier = Modifier.highlightWhenActive(interaction).testTag("assistant_memory_option_${chip.name.lowercase()}").semantics {
                                             role = Role.Checkbox; toggleableState = ToggleableState(chat.memoryChip == chip)
                                         })
                                 }

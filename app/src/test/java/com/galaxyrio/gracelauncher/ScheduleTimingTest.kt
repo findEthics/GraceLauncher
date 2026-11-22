@@ -3,6 +3,7 @@ package com.galaxyrio.gracelauncher
 import com.galaxyrio.gracelauncher.data.CountdownUnit
 import com.galaxyrio.gracelauncher.data.ScheduleEvent
 import com.galaxyrio.gracelauncher.data.agendaDays
+import com.galaxyrio.gracelauncher.data.distinctScheduleEvents
 import com.galaxyrio.gracelauncher.data.eventCountdown
 import com.galaxyrio.gracelauncher.data.visibleScheduleEvents
 import java.time.Duration
@@ -65,6 +66,19 @@ class ScheduleTimingTest {
         val second = event(now.plusSeconds(23 * 3600L), now.plusSeconds(25 * 3600L)).copy(id = first.id)
 
         assertEquals(listOf(first, second), visibleScheduleEvents(listOf(second, first), now, ZoneId.of("UTC")))
+    }
+
+    @Test
+    fun identicalRowsFromSeveralCalendarsCollapseToTheFirst() {
+        val a = event(now.plusSeconds(3600), now.plusSeconds(7200), allDay = true)
+        val b = a.copy(id = 2, title = "  MOVIE night ")
+        val c = a.copy(id = 3)
+        val otherTime = a.copy(id = 4, startsAt = now.plusSeconds(9000), endsAt = now.plusSeconds(9600))
+        val notAllDay = a.copy(id = 5, isAllDay = false)
+        assertEquals(listOf(a, otherTime, notAllDay), distinctScheduleEvents(listOf(a, b, otherTime, c, notAllDay)))
+        // Same id, different starts (recurring) stay.
+        val next = a.copy(startsAt = now.plusSeconds(90000), endsAt = now.plusSeconds(93600))
+        assertEquals(listOf(a, next), distinctScheduleEvents(listOf(a, next)))
     }
 
     @Test

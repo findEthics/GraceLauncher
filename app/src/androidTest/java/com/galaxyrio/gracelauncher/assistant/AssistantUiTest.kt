@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.platform.app.InstrumentationRegistry
 import com.galaxyrio.gracelauncher.R
@@ -466,8 +467,10 @@ class AssistantUiTest {
         compose.onNodeWithTag("assistant_slash_popup").assertDoesNotExist()
         input.performTextInput("/")
         compose.onNodeWithTag("assistant_slash_popup").assertIsDisplayed()
-        for (t in listOf("web", "wikipedia", "remember", "recall", "forget", "purge", "history"))
+        for (t in listOf("web", "wikipedia", "remember", "recall", "forget", "purge", "history")) { // the capped list is lazy
+            compose.onNodeWithTag("assistant_slash_popup").performScrollToNode(hasTestTag("assistant_slash_row_$t"))
             compose.onNodeWithTag("assistant_slash_row_$t").assertExists()
+        }
         compose.onNodeWithTag("assistant_slash_row_health").assertDoesNotExist()
         input.performTextClearance(); input.performTextInput("/del")
         compose.onNodeWithTag("assistant_slash_row_forget").assertExists()
@@ -506,6 +509,34 @@ class AssistantUiTest {
         input.performTextInput("/forg")
         input.performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertEquals(com.galaxyrio.gracelauncher.assistant.memory.MemoryChip.DELETE, chat.memoryChip) }
+    }
+
+    @Test fun ctrlOTogglesToolsMenuAndCtrlIClearsChips() {
+        val chat = slashChat()
+        val input = compose.onNodeWithTag("assistant_chat_input")
+        input.performTextInput("keep")
+        input.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.O) } }
+        compose.runOnIdle { assertTrue(chat.toolsMenuOpen) }
+        compose.onNodeWithTag("assistant_tools_menu").assertExists()
+        compose.onNodeWithTag("assistant_web_search_option").performClick()
+        compose.runOnIdle { chat.memoryChip = com.galaxyrio.gracelauncher.assistant.memory.MemoryChip.RECALL; assertEquals(ChatSource.WEB, chat.source) }
+        input.performKeyInput { withKeyDown(Key.CtrlLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.O) } } }
+        compose.runOnIdle { assertTrue(chat.toolsMenuOpen) }
+        input.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.O) } }
+        compose.runOnIdle { assertFalse(chat.toolsMenuOpen) }
+        input.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.I) } }
+        compose.runOnIdle { assertEquals(ChatSource.NONE, chat.source); assertNull(chat.memoryChip); assertEquals("keep", chat.draft) }
+    }
+
+    @Test fun slashListIsCappedAndScrollsToLastRow() {
+        slashChat()
+        val input = compose.onNodeWithTag("assistant_chat_input")
+        input.performTextInput("/")
+        val max = with(compose.density) { 264.dp.toPx() }
+        assertTrue(compose.onNodeWithTag("assistant_slash_popup").fetchSemanticsNode().size.height <= max + 1)
+        repeat(20) { input.performKeyInput { pressKey(Key.DirectionDown) } } // clamps at the last row (/history)
+        compose.onNodeWithTag("assistant_slash_row_history").assertIsDisplayed()
+        input.assertIsDisplayed()
     }
 
     @Test fun slashEscapeHidesUntilNextEditAndHistoryInsertsText() {

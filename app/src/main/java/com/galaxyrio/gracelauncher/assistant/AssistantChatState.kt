@@ -50,6 +50,8 @@ class AssistantChatState {
     var source by mutableStateOf(ChatSource.NONE)
     /** One-shot memory action mode (separate from [source]); applies to the next submit only. */
     internal var memoryChip by mutableStateOf<com.galaxyrio.gracelauncher.assistant.memory.MemoryChip?>(null)
+    /** The + tools menu; hoisted so the Activity-level Ctrl+O fallback can toggle it (RAM only). */
+    internal var toolsMenuOpen by mutableStateOf(false)
     /** Ask Grace: text shared from another app, held (RAM only) until a chip or typed question consumes it. */
     internal var sharedBlock by mutableStateOf<SharedBlock?>(null)
     var webSearchEnabled: Boolean
@@ -75,7 +77,11 @@ class AssistantChatState {
         turns = turns.map { if (it.id == turn) it.copy(notesProposals = it.notesProposals.map { p -> if (p.id == proposal.id) proposal else p }) else it }
     }
     fun minimize() { visible = false }
-    fun clear() { visible = false; draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.NONE; memoryChip = null; sharedBlock = null }
+    fun clear() { visible = false; draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.NONE; memoryChip = null; sharedBlock = null; toolsMenuOpen = false }
+    internal fun applyShortcut(shortcut: ChatShortcut) = when (shortcut) {
+        ChatShortcut.TOOLS -> toolsMenuOpen = !toolsMenuOpen
+        ChatShortcut.CLEAR_CHIPS -> { source = ChatSource.NONE; memoryChip = null; toolsMenuOpen = false }
+    }
     internal fun show(block: SharedBlock) { sharedBlock = block }
     internal fun begin(request: String, action: Boolean, memory: Boolean = false, shared: SharedTurn? = null,
         source: ChatSource = this.source): Long {

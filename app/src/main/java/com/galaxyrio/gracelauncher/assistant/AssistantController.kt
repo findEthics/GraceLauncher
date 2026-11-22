@@ -187,6 +187,12 @@ class AssistantController(private val context: Context, private val scope: Corou
             if (event.action == KeyEvent.ACTION_UP) shortcutKey = null
             return true
         }
+        if (chat.visible) chatShortcut(event.keyCode, event.isCtrlPressed, event.isAltPressed, event.isMetaPressed)?.let { shortcut ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) { chat.applyShortcut(shortcut); shortcutKey = event.keyCode }
+                return true
+            }
+        }
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val character = event.unicodeChar
         val plainSpace = event.keyCode == KeyEvent.KEYCODE_SPACE && !event.isShiftPressed && !event.isAltPressed
