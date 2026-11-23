@@ -622,6 +622,22 @@ private fun MemorySaveCard(turnId: Long, card: MemoryCard.Save, actions: MemoryA
     }
 }
 
+private fun passOutcomeLabel(o: PassOutcome): Int = when (o) {
+    PassOutcome.CARDS -> R.string.memory_pass_cards
+    PassOutcome.EMPTY -> R.string.memory_pass_empty
+    PassOutcome.PARSE_FAILED -> R.string.memory_pass_parse_failed
+    PassOutcome.ALL_FILTERED -> R.string.memory_pass_all_filtered
+    PassOutcome.TOO_SHORT -> R.string.memory_pass_too_short
+    PassOutcome.MODEL_UNAVAILABLE -> R.string.memory_pass_model_unavailable
+    PassOutcome.TIMEOUT -> R.string.memory_pass_timeout
+    PassOutcome.ERROR -> R.string.memory_pass_error
+    PassOutcome.CANCELLED_SUBMIT -> R.string.memory_pass_cancelled_submit
+    PassOutcome.CANCELLED_SWITCH -> R.string.memory_pass_cancelled_switch
+    PassOutcome.CANCELLED_DISABLE -> R.string.memory_pass_cancelled_disable
+    PassOutcome.CANCELLED_DISPOSE -> R.string.memory_pass_cancelled_dispose
+    PassOutcome.SUPERSEDED -> R.string.memory_pass_superseded
+}
+
 @Composable
 private fun MemorySettings(assistant: AssistantController) {
     val context = LocalContext.current.applicationContext
@@ -645,6 +661,12 @@ private fun MemorySettings(assistant: AssistantController) {
             modifier = Modifier.testTag("assistant_memory_suggest").semantics { contentDescription = suggestDescription })
     }
     Text(stringResource(R.string.memory_suggest_hint), style = MaterialTheme.typography.bodySmall)
+    if (assistant.suggestOnClose) assistant.lastPass?.let { r ->
+        val outcome = stringResource(passOutcomeLabel(r.outcome), r.count)
+        val whenText = MEMORY_DATE_TIME.format(java.time.Instant.ofEpochMilli(r.at).atZone(zone))
+        Text(stringResource(R.string.memory_suggest_last, outcome, r.elapsedMs / 1000.0, whenText),
+            Modifier.testTag("assistant_memory_last_pass"), style = MaterialTheme.typography.bodySmall)
+    }
     Button(enabled = !syncing, modifier = Modifier.heightIn(min = 48.dp).testTag("assistant_memory_sync"), onClick = {
         syncing = true; result = null
         scope.launch {

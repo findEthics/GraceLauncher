@@ -51,9 +51,22 @@ class AssistantController(private val context: Context, private val scope: Corou
     private val memory by lazy { MemoryRuntime.get(context) }
     private val memoryConnectivity = MemoryConnectivity(context) { memory.syncSoon() }
     private val memoryBusy = mutableSetOf<Long>()
-    /** Back-close memory suggestions (RAM only, opt-in); a pass never outlives a submit, pause, switch or disable. */
+    /** Content-free outcome of the latest suggestion pass (persisted next to the toggle). */
+    internal var lastPass by mutableStateOf(loadLastPass()); private set
+    private fun loadLastPass(): PassResult? {
+        val outcome = prefs.getString("suggest_last_outcome", null)?.let { n -> PassOutcome.values().firstOrNull { it.name == n } } ?: return null
+        return PassResult(outcome, prefs.getInt("suggest_last_count", 0), prefs.getLong("suggest_last_ms", 0), prefs.getLong("suggest_last_at", 0))
+    }
+    private fun recordPass(r: PassResult) {
+        Log.w("AssistantController", "suggestion pass: ${r.outcome} n=${r.count} ${r.elapsedMs}ms")
+        prefs.edit().putString("suggest_last_outcome", r.outcome.name).putInt("suggest_last_count", r.count)
+            .putLong("suggest_last_ms", r.elapsedMs).putLong("suggest_last_at", r.at).apply()
+        lastPass = r
+    }
+    /** Back-close memory suggestions (opt-in); a pass survives leaving the launcher but not a submit, switch, disable or dispose. Cards wait in a no-backup file. */
     private val suggestions = MemorySuggestions(scope, { memory.turns }, { inferOnce(it, MEMORY_SUGGEST_INSTRUCTIONS) },
-        { chat.visible }, { cards -> chat.suggestions(cards, context.getString(R.string.memory_suggest_notice), context.getString(R.string.memory_card_save)) })
+        { chat.visible }, { cards -> chat.suggestions(cards, context.getString(R.string.memory_suggest_notice), context.getString(R.string.memory_card_save)) },
+        store = PendingSuggestionStore(File(context.noBackupFilesDir, "memory/pending-suggestions.json")), onOutcome = ::recordPass)
     /** The Health row/chip exist only while a token is saved; refreshed on open/resume (Advanced is another activity). */
     var healthAvailable by mutableStateOf(false); private set
     var notesAvailable by mutableStateOf(false); private set
@@ -70,6 +83,8 @@ class AssistantController(private val context: Context, private val scope: Corou
         selected = model
         homeButtonVisible = prefs.getBoolean("show_home_button", true)
         suggestOnClose = prefs.getBoolean("suggest_on_close", false)
+        lastPass = loadLastPass() // Advanced runs another controller
+        if (!suggestOnClose) suggestions.onEnd(ChatEnd.DISABLE, emptyList(), false) // cancels a running pass (no-op outcome when none) and clears the file
         // A model switch made in Advanced (another controller) must not mix templates/context in Home chat.
         if (!enabled || switched) {
             cancel(); suggestions.onEnd(if (enabled) ChatEnd.MODEL_SWITCH else ChatEnd.DISABLE, emptyList(), false); chat.clear(); unload()
@@ -179,7 +194,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         chat.clear(); status = ""; memoryConnectivity.unregister()
         suggestions.onEnd(ChatEnd.BACK, transcript, enabled && suggestOnClose)
     }
-    fun pause() { shortcutKey = null; suggestions.onPause(); if (!downloading) cancel() }
+    fun pause() { shortcutKey = null; if (!downloading) cancel() }
 
     /** Activity-level handling works even when HOME has no focused Compose node. */
     fun hardwareKey(event: KeyEvent, textEditorFocused: Boolean): Boolean {
@@ -420,6 +435,7 @@ class AssistantController(private val context: Context, private val scope: Corou
 
     private fun setMemoryCard(turn: Long, card: MemoryCard) {
         chat.memory(turn, card, memoryText(card))
+        if (card is MemoryCard.Note && card.kind == NoteKind.ERASED) suggestions.clearPending()
         if (card is MemoryCard.Note && card.kind in SYNC_AFTER) memory.syncSoon()
     }
 

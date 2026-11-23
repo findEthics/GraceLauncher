@@ -7,6 +7,8 @@ import com.galaxyrio.gracelauncher.assistant.tokenPrefix
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,9 +55,11 @@ internal fun suggestionPrompt(texts: List<String>): String =
 private val ITEM_KEYS = setOf("type", "subject", "body", "date")
 
 /** A syntactically valid array is required (else empty); an invalid/unknown-key item is dropped alone. */
-internal fun parseSuggestions(raw: String, zone: ZoneId): List<MemoryDraft> {
-    val items = parseTolerantJsonArray(raw.trim()) ?: return emptyList()
-    return items.mapNotNull { m ->
+internal fun parseSuggestions(raw: String, zone: ZoneId): List<MemoryDraft> =
+    parseTolerantJsonArray(raw.trim())?.let { draftsFrom(it, zone) } ?: emptyList()
+
+private fun draftsFrom(items: List<Map<String, String>?>, zone: ZoneId): List<MemoryDraft> =
+    items.mapNotNull { m ->
         if (m == null || !ITEM_KEYS.containsAll(m.keys)) return@mapNotNull null
         val type = MemoryType.fromWire(m["type"]) ?: return@mapNotNull null
         val subject = m["subject"]?.trim().orEmpty()
@@ -66,7 +70,6 @@ internal fun parseSuggestions(raw: String, zone: ZoneId): List<MemoryDraft> {
             ?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() else null
         MemoryDraft(type, subject, body, at)
     }
-}
 
 /** ≥60% of the body's content words (≥3 chars, EN+DE stopwords out) must occur in the user's text. */
 private fun grounded(body: String, userTerms: Set<String>): Boolean {
@@ -74,7 +77,7 @@ private fun grounded(body: String, userTerms: Set<String>): Boolean {
     return words.isNotEmpty() && words.count { it in userTerms } >= GROUNDED_RATIO * words.size
 }
 
-private fun dedupeKey(subject: String, body: String) = subjectKey(subject) + "\u0000" + foldText(body).replace(Regex("\\s+"), " ").trim()
+internal fun dedupeKey(subject: String, body: String) = subjectKey(subject) + "\u0000" + foldText(body).replace(Regex("\\s+"), " ").trim()
 
 private val ISO_DATE = Regex("\\b\\d{4}-\\d{2}-\\d{2}\\b")
 
@@ -85,14 +88,33 @@ private fun withFallbackDate(d: MemoryDraft, userText: String, zone: ZoneId): Me
     return if (dates.size == 1) d.copy(occurredAt = dates.single().atStartOfDay(zone).toInstant().toEpochMilli()) else d
 }
 
-/** Parse → grounding → drop duplicates of active memories and of each other → first 3. */
-internal fun suggestionDrafts(raw: String, userText: String, active: List<MemoryEntry>, zone: ZoneId): List<MemoryDraft> {
+/** Why a pass produced (or did not produce) cards. Content-free; persisted as the last outcome. */
+internal enum class PassOutcome {
+    CARDS, EMPTY, PARSE_FAILED, ALL_FILTERED, TOO_SHORT, MODEL_UNAVAILABLE, TIMEOUT, ERROR,
+    CANCELLED_SUBMIT, CANCELLED_SWITCH, CANCELLED_DISABLE, CANCELLED_DISPOSE, SUPERSEDED,
+}
+
+internal class PassResult(val outcome: PassOutcome, val count: Int, val elapsedMs: Long, val at: Long)
+
+internal class SuggestionResult(val drafts: List<MemoryDraft>, val outcome: PassOutcome)
+
+internal fun activeDedupeKeys(active: List<MemoryEntry>): MutableSet<String> =
+    active.filter { it.status == MemoryStatus.ACTIVE }.map { dedupeKey(it.subject, it.body) }.toMutableSet()
+
+/** Parse → grounding → drop duplicates of active memories and of each other → first 3; says why nothing came out. */
+internal fun suggestionResult(raw: String, userText: String, active: List<MemoryEntry>, zone: ZoneId): SuggestionResult {
+    val items = parseTolerantJsonArray(raw.trim()) ?: return SuggestionResult(emptyList(), PassOutcome.PARSE_FAILED)
+    if (items.isEmpty()) return SuggestionResult(emptyList(), PassOutcome.EMPTY)
     val userTerms = contentTerms(userText)
-    val seen = active.filter { it.status == MemoryStatus.ACTIVE }.map { dedupeKey(it.subject, it.body) }.toMutableSet()
-    return parseSuggestions(raw, zone).map { withFallbackDate(it, userText, zone) }
+    val seen = activeDedupeKeys(active)
+    val drafts = draftsFrom(items, zone).map { withFallbackDate(it, userText, zone) }
         .filter { grounded(it.body, userTerms) && seen.add(dedupeKey(it.subject, it.body)) }
         .take(MAX_SUGGESTIONS)
+    return SuggestionResult(drafts, if (drafts.isEmpty()) PassOutcome.ALL_FILTERED else PassOutcome.CARDS)
 }
+
+internal fun suggestionDrafts(raw: String, userText: String, active: List<MemoryEntry>, zone: ZoneId): List<MemoryDraft> =
+    suggestionResult(raw, userText, active, zone).drafts
 
 /** Why chat went away; only [BACK] starts a suggestion pass, [HOME] merely minimizes, the rest cancel it. */
 internal enum class ChatEnd { BACK, HOME, MODEL_SWITCH, DISABLE, DISPOSE, SHARE }
@@ -101,8 +123,9 @@ internal enum class ChatEnd { BACK, HOME, MODEL_SWITCH, DISABLE, DISPOSE, SHARE 
 internal fun submitCancelsSuggestions(command: MemoryCommand?): Boolean = command == null || command is MemoryCommand.Remember
 
 /**
- * Close-time pass owner (RAM only). [infer] is the tool-free greedy local call (null = unavailable); cards are delivered
- * immediately when the chat is open, otherwise held until [onOpen]. Any failure is silent.
+ * Close-time pass owner. [infer] is the tool-free greedy local call (null = unavailable). Drafts are delivered as cards
+ * immediately when the chat is open, otherwise merged into [store] and delivered once at the next [onOpen].
+ * Every pass reports exactly one [PassOutcome] via [onOutcome] (content-free). Leaving the launcher does not cancel a pass.
  */
 internal class MemorySuggestions(
     private val scope: CoroutineScope,
@@ -110,38 +133,74 @@ internal class MemorySuggestions(
     private val infer: suspend (String) -> String?,
     private val isOpen: () -> Boolean,
     private val deliver: (List<MemoryCard.Save>) -> Unit,
-    private val timeoutMs: Long = 20_000,
+    private val timeoutMs: Long = 45_000, // covers engine mutex wait, native drain (≤3s) and a cold init
+    private val store: PendingSuggestionStore,
+    private val onOutcome: (PassResult) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private inner class Pass {
+        val start = clock()
+        private val done = AtomicBoolean()
+        fun finish(outcome: PassOutcome, count: Int = 0) {
+            if (done.compareAndSet(false, true)) onOutcome(PassResult(outcome, count, clock() - start, clock()))
+        }
+    }
+
     internal var job: Job? = null; private set
-    private var pending: List<MemoryCard.Save>? = null
+    private var pass: Pass? = null
     val running get() = job?.isActive == true
 
-    /** [snapshot] = transcript taken before it was cleared. Replaces any earlier pass/pending. */
+    /** [snapshot] = transcript taken before it was cleared. Replaces any running pass; stored pending cards are left alone. */
     fun onClose(snapshot: List<ChatTurn>, enabled: Boolean) {
-        cancel()
-        if (!enabled) return
-        val texts = suggestionTexts(snapshot).ifEmpty { return }
+        if (!enabled) { cancelJob(PassOutcome.SUPERSEDED); return }
+        // An ineligible transcript must not cancel a still-running earlier pass (Back → quick reopen → Back).
+        val texts = suggestionTexts(snapshot).ifEmpty { Pass().finish(PassOutcome.TOO_SHORT); return }
+        cancelJob(PassOutcome.SUPERSEDED)
+        val p = Pass()
         val userText = texts.joinToString("\n")
+        pass = p
         job = scope.launch {
             try {
-                val raw = withTimeoutOrNull(timeoutMs) { infer(suggestionPrompt(texts)) } ?: return@launch
-                val cards = withContext(Dispatchers.IO) { turns().suggest(raw, userText) }
-                if (cards.isEmpty()) return@launch
-                if (isOpen()) deliver(cards) else pending = cards
+                var timedOut = true
+                val raw = withTimeoutOrNull(timeoutMs) { infer(suggestionPrompt(texts)).also { timedOut = false } }
+                    ?: return@launch p.finish(if (timedOut) PassOutcome.TIMEOUT else PassOutcome.MODEL_UNAVAILABLE)
+                val result = withContext(io) { turns().suggest(raw, userText) }
+                if (result.drafts.isEmpty()) return@launch p.finish(result.outcome)
+                if (isOpen()) deliver(withContext(io) { turns().cards(result.drafts) })
+                else withContext(io) { store.merge(result.drafts, clock()) }
+                p.finish(PassOutcome.CARDS, result.drafts.size)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { } // silent by design; never log model output
+            catch (_: Exception) { p.finish(PassOutcome.ERROR) } // never log model output
         }
     }
 
     fun onEnd(reason: ChatEnd, snapshot: List<ChatTurn>, enabled: Boolean) = when (reason) {
         ChatEnd.BACK -> onClose(snapshot, enabled)
         ChatEnd.HOME, ChatEnd.SHARE -> Unit // SHARE: a fresh shared chat leaves any running/pending pass to deliver as usual
-        else -> cancel()
+        ChatEnd.MODEL_SWITCH -> cancelJob(PassOutcome.CANCELLED_SWITCH) // stored cards don't depend on the model
+        ChatEnd.DISABLE -> { cancelJob(PassOutcome.CANCELLED_DISABLE); clearPending() }
+        ChatEnd.DISPOSE -> cancelJob(PassOutcome.CANCELLED_DISPOSE)
     }
 
-    fun onOpen() { pending?.let { pending = null; deliver(it) } }
-    fun onSubmit() = cancelJob()
-    fun onPause() = cancelJob()
-    fun cancel() { cancelJob(); pending = null }
-    private fun cancelJob() { job?.cancel(); job = null }
+    /** Delivers stored cards once (expired dropped, active-memory duplicates skipped) and deletes the file. */
+    fun onOpen() {
+        scope.launch {
+            val cards = withContext(io) {
+                runCatching {
+                    val drafts = store.take(clock())
+                    if (drafts.isEmpty()) emptyList() else turns().cards(drafts)
+                }.getOrDefault(emptyList())
+            }
+            if (cards.isNotEmpty()) deliver(cards)
+        }
+    }
+
+    fun onSubmit() = cancelJob(PassOutcome.CANCELLED_SUBMIT)
+    fun clearPending() { scope.launch(io) { store.clear() } }
+    private fun cancelJob(reason: PassOutcome) {
+        val p = pass; pass = null
+        job?.cancel(); job = null
+        p?.finish(reason)
+    }
 }

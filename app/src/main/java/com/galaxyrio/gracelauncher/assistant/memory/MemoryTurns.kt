@@ -68,10 +68,14 @@ internal class MemoryTurns(
         return MemoryCard.Save(draft, candidates, defaultReplaceId(candidates))
     }
 
-    /** Editable Save cards for model-proposed memories (already parsed/grounded/deduped); nothing persists before the user saves. */
-    fun suggest(raw: String, userText: String): List<MemoryCard.Save> {
+    /** Model-proposed memories, parsed/grounded/deduped (nothing persists before the user saves), with the reason when none. */
+    fun suggest(raw: String, userText: String): SuggestionResult = suggestionResult(raw, userText, store.entries(), zone)
+
+    /** Editable Save cards for [drafts], skipping any that now duplicate an active memory. */
+    fun cards(drafts: List<MemoryDraft>): List<MemoryCard.Save> {
         val all = store.entries()
-        return suggestionDrafts(raw, userText, all, zone).map { saveCard(it, all) }
+        val seen = activeDedupeKeys(all)
+        return drafts.filter { seen.add(dedupeKey(it.subject, it.body)) }.map { saveCard(it, all) }
     }
 
     /** User edited type/subject/text/when: candidates are recomputed, the default toggle follows the new exact match. */
