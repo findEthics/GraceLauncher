@@ -6,6 +6,9 @@
 - `PassOutcome` per pass (CARDS/EMPTY/PARSE_FAILED/ALL_FILTERED/TOO_SHORT/MODEL_UNAVAILABLE/TIMEOUT/ERROR/CANCELLED_*/SUPERSEDED), persisted in the `offline_assistant` prefs, content-free `Log.w`, shown in Advanced → Memory ("Last suggestion pass") while suggestions are on. Parser acceptance/grounding/prompt unchanged.
 - Caveats: pass can still be lost if Android kills the process; on-device behavior unverified; "purge" clears the file via the erase-note path (`NoteKind.ERASED`) only. Parser follow-up only if outcomes show PARSE_FAILED/ALL_FILTERED dominating.
 
+## Current 2026-11-23 Signed release 1.2.17/25 — built/verified; not installed
+- Source `22046b5` (app clean). APK `app/build/reports/release-1.2.17/GraceLauncher-1.2.17-signed.apk`, 59,860,054 B, SHA-256 `ca2f1c30b0ede0c4a62e524355c7b05341f7238c27cab4f7dc39f866aa79fccd`, cert `7c928de3…`. R8/signature/P16/badging/DEX keeps PASS; JVM 604/604, lintDebug PASS. Not installed anywhere; on-device suggestion check, visual QA, native ELF 16KB open. Evidence `release-1.2.17/summary.md`.
+
 ## Current 2026-11-22 Signed release 1.2.16/24 — built/verified; 5558 updated; smoke PASS (functional)
 - Source `cafdfd1` (app clean). APK `app/build/reports/release-1.2.16/GraceLauncher-1.2.16-signed.apk`, 59,839,574 B, SHA-256 `7230613054b872de490828d582f6a37000c3c86b055ec5accfba40b82fcffed7`, cert `7c928de3…`. R8, v2/v3, P16, badging 1.2.16/24 non-debuggable, DEX keeps PASS. JVM 587/587, lintDebug, assembleDebug PASS.
 - 5558: `install -r` over 1.2.15/23, installed hash matches. Smoke via adb input: Ctrl+O/Ctrl+Shift+O open/close menu, Web chip + Ctrl+Shift+I removal, `/` + Down x10 shows `/history` with composer present, plain reply, Back-close all PASS; 0 crash markers since install. Evidence `release-1.2.16/summary.md`.
