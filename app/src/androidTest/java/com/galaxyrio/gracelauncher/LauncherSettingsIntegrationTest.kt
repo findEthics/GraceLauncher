@@ -21,7 +21,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isNotSelected
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -148,6 +153,23 @@ class LauncherSettingsIntegrationTest {
         compose.onNodeWithTag("app_search").assertDoesNotExist()
         compose.onNodeWithTag("home_clock").assertIsDisplayed()
         assertEquals(listOf(apps[1].key), launched)
+    }
+
+    @Test
+    fun searchHighlightsFirstResultUntilAnotherRowIsFocused() {
+        showLauncher(fixture())
+        openSearchFromBackground()
+        compose.onNodeWithTag("app_search_query").performTextReplacement("ca")
+        val first = compose.onNodeWithTag("app:${apps[0].key}") // Calendar sorts before Camera
+        val second = compose.onNodeWithTag("app:${apps[1].key}")
+        first.assertIsSelected(); second.assertIsNotSelected()
+        second.requestFocus()
+        // Selection follows focus asynchronously; wait instead of asserting right after requestFocus().
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasTestTag("app:${apps[1].key}") and isSelected()).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasTestTag("app:${apps[0].key}") and isNotSelected()).fetchSemanticsNodes().isNotEmpty()
+        }
+        second.assertIsSelected(); first.assertIsNotSelected()
     }
 
     @Test

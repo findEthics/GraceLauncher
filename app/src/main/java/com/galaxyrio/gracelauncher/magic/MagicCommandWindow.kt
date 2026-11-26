@@ -60,6 +60,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.galaxyrio.gracelauncher.R
 import com.galaxyrio.gracelauncher.data.*
 import com.galaxyrio.gracelauncher.platform.SelectedNote
+import com.galaxyrio.gracelauncher.ui.components.SelectionHighlight
+import com.galaxyrio.gracelauncher.ui.components.selectionHighlightColor
 import com.katoaapps.openminilaunch.features.calendar.engine.CalendarPhraseEngine
 import com.katoaapps.openminilaunch.features.calendar.model.*
 import com.katoaapps.openminilaunch.features.messaging.*
@@ -458,8 +460,8 @@ private fun MagicCommandContent(c: MagicController, s: MagicSession, apps: List<
             LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("magic_results"), state = list,
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
                 itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
-                    val rowColor = if (index == selectedIndex) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                    Surface(shape = RoundedCornerShape(20.dp), color = rowColor,
+                    val rowColor = if (index == selectedIndex) selectionHighlightColor() else MaterialTheme.colorScheme.surfaceContainer
+                    Surface(shape = SelectionHighlight.Shape, color = rowColor,
                         modifier = Modifier.fillMaxWidth().semantics { selected = index == selectedIndex }) {
                         TextButton(onClick = row.choose, enabled = !s.consumed, modifier = Modifier.fillMaxWidth().focusProperties { canFocus = false }.testTag("magic_result:$index")) {
                             Column(Modifier.fillMaxWidth()) { Text(row.label); if (row.detail.isNotBlank()) Text(row.detail, style = MaterialTheme.typography.bodySmall) }

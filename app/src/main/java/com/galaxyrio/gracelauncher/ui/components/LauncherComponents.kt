@@ -262,8 +262,13 @@ private fun LauncherRow(
     val highlight by animateColorAsState(
         // Press feedback comes from Material ripple. Only a selected details
         // row retains a subtle state layer after the pointer has been released.
-        if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.12f) else Color.Transparent,
+        if (highlighted) selectionHighlightColor() else Color.Transparent,
         animationSpec = tween(100), label = "launcherRowPressSurface",
+    )
+    // Opaque container needs readable text; icon bitmaps are never tinted.
+    val rowText by animateColorAsState(
+        if (highlighted) onSelectionHighlightColor() else appearance.text,
+        animationSpec = tween(100), label = "launcherRowText",
     )
     Row(
         modifier = modifier
@@ -271,7 +276,7 @@ private fun LauncherRow(
             .heightIn(min = LauncherLayout.RowMinHeight)
             .testTag(rowKey)
             .onGloballyPositioned { bounds = it.boundsInWindow() }
-            .clip(LauncherLayout.RowShape)
+            .clip(SelectionHighlight.Shape)
             .background(highlight)
             .pointerInput(rowKey, inputEnabled) {
                 if (!inputEnabled) return@pointerInput
@@ -332,7 +337,7 @@ private fun LauncherRow(
                 style = MaterialTheme.typography.bodyLarge.merge(
                     TextStyle(fontWeight = FontWeight.Normal, letterSpacing = 0.2.sp, shadow = appearance.textShadow),
                 ),
-                color = appearance.text,
+                color = rowText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -343,13 +348,13 @@ private fun LauncherRow(
                     val showTitle = notification.title.isNotBlank() &&
                         firstBodyLine?.startsWith("${notification.title}:") != true
                     if (showTitle) {
-                        Text(notification.title, color = appearance.text.copy(alpha = 0.88f),
+                        Text(notification.title, color = rowText.copy(alpha = 0.88f),
                             style = MaterialTheme.typography.bodyMedium.copy(shadow = appearance.textShadow),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     notification.text.lineSequence().filter { it.isNotBlank() }
                         .take(if (showTitle) 2 else 3).forEach { line ->
-                            Text(line, color = appearance.text.copy(alpha = 0.88f),
+                            Text(line, color = rowText.copy(alpha = 0.88f),
                                 style = MaterialTheme.typography.bodyMedium.copy(shadow = appearance.textShadow),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -366,7 +371,7 @@ private fun LauncherRow(
             ) {
                 LauncherIcon(LauncherSymbol.Chevron,
                     Modifier.rotate(if (LocalLayoutDirection.current == LayoutDirection.Ltr) -90f else 90f),
-                    tint = appearance.text)
+                    tint = rowText)
             }
         }
     }

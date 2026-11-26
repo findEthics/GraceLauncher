@@ -1,6 +1,8 @@
 package com.galaxyrio.gracelauncher.ui.search
 
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -16,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -32,7 +36,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -46,6 +49,9 @@ import com.galaxyrio.gracelauncher.ui.LauncherActions
 import com.galaxyrio.gracelauncher.ui.LauncherUiState
 import com.galaxyrio.gracelauncher.ui.components.AppIcon
 import com.galaxyrio.gracelauncher.ui.components.LauncherLayout
+import com.galaxyrio.gracelauncher.ui.components.SelectionHighlight
+import com.galaxyrio.gracelauncher.ui.components.onSelectionHighlightColor
+import com.galaxyrio.gracelauncher.ui.components.selectionHighlightColor
 import com.galaxyrio.gracelauncher.ui.components.stableStatusBarInset
 import com.galaxyrio.gracelauncher.ui.components.LauncherSearchBar
 import com.galaxyrio.gracelauncher.ui.theme.LocalLauncherAppearance
@@ -135,6 +141,9 @@ internal fun AppSearchScreen(
             }
         }
     }
+    // Highlight the keyboard-focused row, else the first result (the Enter target).
+    var focusedKey by remember { mutableStateOf<String?>(null) }
+    val focusedInResults = focusedKey != null && results.any { it.key == focusedKey }
     val list = rememberLazyListState()
     LaunchedEffect(query) { list.requestScrollToItem(0) }
     val density = LocalDensity.current
@@ -164,7 +173,10 @@ internal fun AppSearchScreen(
                     is SearchResult.Contact -> result.contact.name
                     SearchResult.Internet -> stringResource(R.string.search_internet_result)
                 }
-                SearchResultRow(label, result.key, first = index == 0, onClick = { open(result, it) },
+                SearchResultRow(label, result.key,
+                    highlighted = if (focusedInResults) result.key == focusedKey else index == 0,
+                    onFocusChange = { focused -> if (focused) focusedKey = result.key else if (focusedKey == result.key) focusedKey = null },
+                    onClick = { open(result, it) },
                     onLongClick = (result as? SearchResult.App)?.let { { keyboard?.hide(); onDetails(it.app) } }) { iconModifier ->
                     when (result) {
                         is SearchResult.App -> AppIcon(result.app, iconModifier, size = 40.dp)
@@ -192,21 +204,22 @@ internal fun AppSearchScreen(
 }
 
 @Composable
-private fun SearchResultRow(label: String, key: String, first: Boolean, onClick: (Rect) -> Unit,
-    onLongClick: (() -> Unit)?, icon: @Composable (Modifier) -> Unit) {
+private fun SearchResultRow(label: String, key: String, highlighted: Boolean, onFocusChange: (Boolean) -> Unit,
+    onClick: (Rect) -> Unit, onLongClick: (() -> Unit)?, icon: @Composable (Modifier) -> Unit) {
     val appearance = LocalLauncherAppearance.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
+    val background by animateColorAsState(if (highlighted) selectionHighlightColor() else Color.Transparent,
+        animationSpec = tween(100), label = "searchRowHighlight")
+    val textColor = if (highlighted) onSelectionHighlightColor() else appearance.text
     Row(Modifier.fillMaxWidth().heightIn(min = LauncherLayout.RowMinHeight).testTag(key)
-        .clip(LauncherLayout.RowShape).combinedClickable(onClick = { onClick(bounds) }, onLongClick = onLongClick)
-        .semantics { selected = first }.padding(LauncherLayout.ContentInset), verticalAlignment = Alignment.CenterVertically) {
+        .clip(SelectionHighlight.Shape).background(background).onFocusChanged { onFocusChange(it.hasFocus) }
+        .combinedClickable(onClick = { onClick(bounds) }, onLongClick = onLongClick)
+        .semantics { selected = highlighted }.padding(LauncherLayout.ContentInset), verticalAlignment = Alignment.CenterVertically) {
         icon(Modifier.onGloballyPositioned { bounds = it.boundsInWindow() })
         Spacer(Modifier.width(LauncherLayout.IconLabelGap))
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f, fill = false).testTag(key + ":label"), color = appearance.text,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = if (first) FontWeight.Bold else FontWeight.Normal, shadow = appearance.textShadow),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (first) Box(Modifier.padding(start = 8.dp).size(5.dp).background(appearance.text, CircleShape).testTag("search_first_result_dot"))
-        }
+        Text(label, Modifier.weight(1f).testTag(key + ":label"), color = textColor,
+            style = MaterialTheme.typography.bodyLarge.copy(shadow = appearance.textShadow),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

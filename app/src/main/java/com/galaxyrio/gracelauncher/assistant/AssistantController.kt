@@ -2,6 +2,7 @@ package com.galaxyrio.gracelauncher.assistant
 
 import android.content.Context
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import android.view.KeyEvent
 import android.widget.Toast
@@ -33,6 +34,11 @@ class AssistantController(private val context: Context, private val scope: Corou
     var status by mutableStateOf(""); private set
     var busy by mutableStateOf(false); private set
     private var job: Job? = null
+    // Not reference-counted: a reply replacing a cancelled one cannot leak a hold.
+    private val wakeLock by lazy {
+        (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GraceLauncher:assistantReply").apply { setReferenceCounted(false) }
+    }
     private var activeTurn: Long? = null
     private val commands = AssistantCommandSession()
     private val generation get() = commands.generation
@@ -194,7 +200,8 @@ class AssistantController(private val context: Context, private val scope: Corou
         chat.clear(); status = ""; memoryConnectivity.unregister()
         suggestions.onEnd(ChatEnd.BACK, transcript, enabled && suggestOnClose)
     }
-    fun pause() { shortcutKey = null; if (!downloading) cancel() }
+    // Only Back (closeChat) and Stop cancel a reply; screen-off/HOME must not.
+    fun pause() { shortcutKey = null }
 
     /** Activity-level handling works even when HOME has no focused Compose node. */
     fun hardwareKey(event: KeyEvent, textEditorFocused: Boolean): Boolean {
@@ -267,6 +274,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         activeTurn = turn
         busy = true
         job = scope.launch {
+            wakeLock.acquire(5 * 60_000L) // shortcut: 5 min cap; a longer reply continues without a CPU guarantee
             try {
                 when (followUp) {
                     SourceFollowUp.TooMany -> { complete(turn, context.getString(R.string.assistant_source_too_many)); return@launch }
@@ -338,6 +346,7 @@ class AssistantController(private val context: Context, private val scope: Corou
                 if (id == generation) complete(turn, "Could not finish the local reply. No action performed.")
             } finally {
                 if (id == generation) {
+                    releaseWakeLock() // a superseded job must not drop its replacement's hold; cancel() releases for those
                     commands.finish(); busy = false; activeTurn = null
                     if (chat.turns.none { it.id == turn }) status = ""
                 }
@@ -687,8 +696,10 @@ class AssistantController(private val context: Context, private val scope: Corou
         try { created.initialize() } catch (e: Throwable) { runCatching { created.close() }; throw e }
         return created
     }
+    private fun releaseWakeLock() { if (wakeLock.isHeld) wakeLock.release() }
     fun cancel() {
         if (!commands.cancel()) return
+        releaseWakeLock()
         val turn = activeTurn
         runCatching { conversation?.cancelProcess() }
         job?.cancel(); job = null
@@ -703,6 +714,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     fun close() {
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
         cancel(); suggestions.onEnd(ChatEnd.DISPOSE, emptyList(), false); chat.clear(); memoryConnectivity.unregister()
+        releaseWakeLock()
         CoroutineScope(Dispatchers.IO).launch { engineLock.withLock { engine?.close(); engine = null; loaded = null } }
     }
 

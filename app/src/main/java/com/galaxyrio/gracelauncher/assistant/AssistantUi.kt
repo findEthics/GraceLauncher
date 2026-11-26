@@ -35,6 +35,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -58,6 +59,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.galaxyrio.gracelauncher.R
 import com.galaxyrio.gracelauncher.assistant.memory.*
 import com.galaxyrio.gracelauncher.magic.isSingleNewlineInsertion
+import com.galaxyrio.gracelauncher.ui.components.SelectionHighlight
+import com.galaxyrio.gracelauncher.ui.components.selectionHighlightColor
 import kotlinx.coroutines.launch
 import java.net.URI
 
@@ -68,6 +71,13 @@ internal fun AssistantLifecycle(assistant: AssistantController) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) assistant.pause() else if (event == Lifecycle.Event.ON_RESUME) assistant.refreshHealth() }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
+    }
+    // Screen timeout must not interrupt a running reply.
+    val view = LocalView.current
+    val replying = assistant.busy
+    DisposableEffect(view, replying) {
+        view.keepScreenOn = replying
+        onDispose { view.keepScreenOn = false }
     }
 }
 
@@ -156,7 +166,7 @@ private val SlashListMaxHeight = (5 * 48 + 4 * 4 + 8).dp
 private fun Modifier.highlightWhenActive(interaction: MutableInteractionSource): Modifier {
     val active = interaction.collectIsFocusedAsState().value || interaction.collectIsHoveredAsState().value ||
         interaction.collectIsPressedAsState().value
-    return background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(20.dp))
+    return background(if (active) selectionHighlightColor() else Color.Transparent, SelectionHighlight.Shape)
 }
 
 @Composable
@@ -217,9 +227,11 @@ internal fun AssistantChatWindow(
     SideEffect { chat.onEnter = enter }
     DisposableEffect(chat) { onDispose { chat.onEnter = null } }
     Surface(Modifier.fillMaxSize().testTag("assistant_chat_window")) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            if (chat.contextDropped) Text(stringResource(R.string.assistant_context_rolled), Modifier.padding(16.dp).testTag("assistant_context_notice"), style = MaterialTheme.typography.bodySmall)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("assistant_messages"), state = scroll,
+        // Top here; horizontal on each content block; Bottom + IME only on the edge-to-edge composer strip (safeDrawing includes the IME), so the IME is applied once.
+        val sideInsets = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+            if (chat.contextDropped) Text(stringResource(R.string.assistant_context_rolled), sideInsets.padding(16.dp).testTag("assistant_context_notice"), style = MaterialTheme.typography.bodySmall)
+            LazyColumn(sideInsets.weight(1f).fillMaxWidth().testTag("assistant_messages"), state = scroll,
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 items(chat.turns, key = { it.id }) { turn ->
                     Column(Modifier.fillMaxWidth()) {
@@ -295,8 +307,9 @@ internal fun AssistantChatWindow(
                 }
             }
             if (status.isNotBlank() && status != chat.turns.lastOrNull()?.takeIf { it.complete }?.response)
-                Text(status, Modifier.padding(horizontal = 16.dp).testTag("assistant_status"), style = MaterialTheme.typography.bodySmall)
-            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                Text(status, sideInsets.padding(horizontal = 16.dp).testTag("assistant_status"), style = MaterialTheme.typography.bodySmall)
+            // Shared block, chips and slash popup stay directly above the strip.
+            Column(sideInsets.fillMaxWidth().padding(horizontal = 16.dp)) {
                 chat.sharedBlock?.let { block -> SharedBlockView(block, chat.source != ChatSource.NONE, busy, onShared) { chat.sharedBlock = null } }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     chat.memoryChip?.let { chip ->
@@ -316,8 +329,8 @@ internal fun AssistantChatWindow(
                     state = slashListState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(slashRows) { index, command ->
                         val description = stringResource(command.description())
-                        Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().semantics { selected = index == slashSelected },
-                            color = if (index == slashSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
+                        Surface(shape = SelectionHighlight.Shape, modifier = Modifier.fillMaxWidth().semantics { selected = index == slashSelected },
+                            color = if (index == slashSelected) selectionHighlightColor() else MaterialTheme.colorScheme.surfaceContainer) {
                             TextButton(onClick = { applySlash(chat, command) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).focusProperties { canFocus = false }
                                     .testTag("assistant_slash_row_${command.token}")
@@ -331,7 +344,11 @@ internal fun AssistantChatWindow(
                         }
                     }
                 }
-                OutlinedTextField(
+            }
+            Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                TextField(
                     value = chat.input,
                     onValueChange = { if (slashRows.isNotEmpty() && isSingleNewlineInsertion(chat.input.text, it.text)) enter() else chat.input = it },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { onFocus(it.isFocused) }
@@ -371,6 +388,11 @@ internal fun AssistantChatWindow(
                             }
                         },
                     shape = RoundedCornerShape(28.dp), maxLines = 5,
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                    ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { enter() }),
                     leadingIcon = {
                         Box {
@@ -422,6 +444,7 @@ internal fun AssistantChatWindow(
                         }
                     }
                 )
+            }
             }
         }
     }
