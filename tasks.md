@@ -6,6 +6,9 @@
 - `PassOutcome` per pass (CARDS/EMPTY/PARSE_FAILED/ALL_FILTERED/TOO_SHORT/MODEL_UNAVAILABLE/TIMEOUT/ERROR/CANCELLED_*/SUPERSEDED), persisted in the `offline_assistant` prefs, content-free `Log.w`, shown in Advanced → Memory ("Last suggestion pass") while suggestions are on. Parser acceptance/grounding/prompt unchanged.
 - Caveats: pass can still be lost if Android kills the process; on-device behavior unverified; "purge" clears the file via the erase-note path (`NoteKind.ERASED`) only. Parser follow-up only if outcomes show PARSE_FAILED/ALL_FILTERED dominating.
 
+## Current 2026-11-26 Signed release 1.2.18/26 — built, verified, installed on 5558
+- Source `2c79fcd` (highlight/reply survival/Lumen composer, version bump only). APK `app/build/reports/release-1.2.18/GraceLauncher-1.2.18-signed.apk`, 59,860,054 B, SHA-256 `b412e7cbc8df9f3abeb0f9ed13287e99488cd48a14d6bcf1c61b5a3151740c80`, cert `7c928de3…`. R8/signature/P16/badging/DEX keeps PASS; JVM 604/604, lintDebug PASS. **5558 runs it** (`install -r`, hash matches, data/model/Health token kept). adb smoke PASS: chat, `/` popup + Enter, `+` menu, Shift+Enter/Enter, `/web` reply survives HOME and screen-off (wakelock held then released), Back cancels cleanly, app-search first row and Home Tab highlight seen in screenshots only (uiautomator exposes no selected/focus), 0 crash markers. Not on Titan/5590. Visual QA, real-device doze, native ELF 16KB open. Evidence `release-1.2.18/summary.md`.
+
 ## Current 2026-11-23 Signed release 1.2.17/25 — built/verified; not installed
 - Source `22046b5` (app clean). APK `app/build/reports/release-1.2.17/GraceLauncher-1.2.17-signed.apk`, 59,860,054 B, SHA-256 `ca2f1c30b0ede0c4a62e524355c7b05341f7238c27cab4f7dc39f866aa79fccd`, cert `7c928de3…`. R8/signature/P16/badging/DEX keeps PASS; JVM 604/604, lintDebug PASS. Not installed anywhere; on-device suggestion check, visual QA, native ELF 16KB open. Evidence `release-1.2.17/summary.md`.
 
