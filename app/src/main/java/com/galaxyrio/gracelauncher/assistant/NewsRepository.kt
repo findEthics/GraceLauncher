@@ -52,7 +52,8 @@ internal class NewsRepository(
     suspend fun ensureFresh(maxWaitMs: Long): NewsResult {
         startRefreshIfStale()?.let { job -> withTimeoutOrNull(maxWaitMs) { runCatching { job.await() }.onFailure { if (it is CancellationException) throw it } } }
         val a = loaded()
-        return NewsResult(a.items, a.lastRefreshMs, isFresh(a), lastOk, lastFailed)
+        val items = a.items.filter { it.publishedAtMs >= now() - NewsArchive.MAX_AGE_MS } // stale items must not survive a failed refresh
+        return NewsResult(items, a.lastRefreshMs, isFresh(a), lastOk, lastFailed)
     }
 
     private suspend fun refresh() {

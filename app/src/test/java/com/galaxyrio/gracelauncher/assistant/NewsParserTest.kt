@@ -8,21 +8,22 @@ class NewsParserTest {
     private fun fixture(name: String) = checkNotNull(javaClass.getResourceAsStream("/news/$name")).readBytes().toString(Charsets.UTF_8)
     private fun feed(id: String = "f", category: String = "general") = NewsFeed(id, category, "Pub $id", "https://example.com/$id")
     private fun ms(iso: String) = Instant.parse(iso).toEpochMilli()
+    private val fetched = ms("2026-12-01T00:00:00Z")
 
     @Test fun rssFixtureParsesItemsAndFields() {
-        val items = NewsParser.parse(fixture("bbc-world.xml"), feed("bbc"), 5L)
+        val items = NewsParser.parse(fixture("bbc-world.xml"), feed("bbc"), fetched)
         assertEquals(31, items.size)
         val first = items.first()
         assertEquals("Zelensky criticises 'strange' Trump-Putin friendship in BBC interview", first.title)
         assertTrue(first.link.startsWith("https://www.bbc.co.uk/news/articles/c820q9wgrpyyo"))
         assertTrue(first.description.startsWith("Ukraine's president voices frustration"))
         assertEquals(ms("2026-11-27T09:07:48Z"), first.publishedAtMs)
-        assertEquals("Pub bbc", first.publisher); assertEquals("bbc", first.feedId); assertEquals(5L, first.fetchedAtMs)
+        assertEquals("Pub bbc", first.publisher); assertEquals("bbc", first.feedId); assertEquals(fetched, first.fetchedAtMs)
         assertTrue(items.none { it.title.isBlank() || !it.link.startsWith("http") })
     }
 
     @Test fun rssWithoutCdataAndEntities() {
-        val items = NewsParser.parse(fixture("dw-germany.xml"), feed("dw", "germany"), 0)
+        val items = NewsParser.parse(fixture("dw-germany.xml"), feed("dw", "germany"), fetched)
         assertEquals(12, items.size)
         assertEquals("Historic €550,000 ruling: German court holds Catholic Church liable for priest's abuse", items.first().title)
         assertEquals("germany", items.first().category)
@@ -30,7 +31,7 @@ class NewsParserTest {
     }
 
     @Test fun atomFixtureUsesAlternateLinkSummaryAndIsoDate() {
-        val items = NewsParser.parse(fixture("verge-atom.xml"), feed("verge", "tech"), 0)
+        val items = NewsParser.parse(fixture("verge-atom.xml"), feed("verge", "tech"), fetched)
         assertEquals(10, items.size)
         val first = items.first()
         assertEquals("Our favorite headphones and earbuds are cheaper than ever ahead of Black Friday", first.title)
@@ -50,11 +51,11 @@ class NewsParserTest {
 
     @Test fun datesRfc1123SingleDigitDayNamedZoneAndMissing() {
         fun one(date: String?) = NewsParser.parse("""<rss><channel><item><title>T</title><link>https://a.com/x</link>
-            ${date?.let { "<pubDate>$it</pubDate>" } ?: ""}</item></channel></rss>""", feed(), 777L).single().publishedAtMs
+            ${date?.let { "<pubDate>$it</pubDate>" } ?: ""}</item></channel></rss>""", feed(), fetched).single().publishedAtMs
         assertEquals(ms("2026-11-03T09:07:48Z"), one("Tue, 3 Nov 2026 09:07:48 GMT"))
         assertEquals(ms("2026-11-27T09:07:48Z"), one("Fri, 27 Nov 2026 10:07:48 +0100"))
-        assertEquals(777L, one(null)) // undated → fetch time
-        assertEquals(777L, one("not a date"))
+        assertEquals(fetched, one(null)) // undated → fetch time
+        assertEquals(fetched, one("not a date"))
     }
 
     @Test fun invalidItemsAreDropped() {
@@ -76,5 +77,25 @@ class NewsParserTest {
         val xml = """<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]>
             <rss><channel><item><title>&x;</title><link>https://a.com/1</link></item></channel></rss>"""
         assertFalse(NewsParser.parse(xml, feed(), 0).any { it.title.contains("root:") })
+    }
+
+    @Test fun hugeTitleIsCappedAtValidUtf8Boundary() {
+        val xml = """<rss><channel><item><title>${"é".repeat(200_000)}</title><link>https://a.com/x</link></item></channel></rss>"""
+        val title = NewsParser.parse(xml, feed(), 0).single().title
+        assertTrue(title.toByteArray(Charsets.UTF_8).size <= 300); assertTrue(title.isNotEmpty()); assertTrue(title.all { it == 'é' })
+    }
+
+    @Test fun futureDatedItemsUseFetchTimeBeyondOneHour() {
+        fun one(iso: String) = NewsParser.parse("""<rss><channel><item><title>T</title><link>https://a.com/x</link>
+            <pubDate>$iso</pubDate></item></channel></rss>""", feed(), ms("2026-11-27T10:00:00Z")).single().publishedAtMs
+        assertEquals(ms("2026-11-27T10:00:00Z"), one("2099-01-01T00:00:00Z"))
+        assertEquals(ms("2026-11-27T10:30:00Z"), one("2026-11-27T10:30:00Z"))
+    }
+
+    @Test fun descriptionEntitiesAreDecodedAndWhitespaceNormalized() {
+        val xml = """<rss><channel><item><title>T</title><link>https://a.com/x</link>
+            <description>Fish &amp;amp; chips&amp;#10;second line &amp;lt;b&amp;gt;</description></item></channel></rss>"""
+        val d = NewsParser.parse(xml, feed(), 0).single().description
+        assertFalse(d, d.contains("&#10;")); assertFalse(d, d.contains("&amp;"))
     }
 }

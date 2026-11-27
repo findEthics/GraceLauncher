@@ -59,7 +59,7 @@ internal class HealthVault(private val dir: File, private val aead: Aead) {
     fun tokenSaved() = tokenFile.exists()
 
     /** False for a malformed token. Any save (even the same token) wipes the cache and clears "rejected". */
-    fun saveToken(token: String): Boolean {
+    @Synchronized fun saveToken(token: String): Boolean {
         if (!TOKEN.matches(token)) return false
         write(tokenFile, token.toByteArray(Charsets.UTF_8))
         wipeCache()
@@ -70,8 +70,15 @@ internal class HealthVault(private val dir: File, private val aead: Aead) {
     fun token(): String? = read(tokenFile)?.let { String(it, Charsets.UTF_8) }?.takeIf { TOKEN.matches(it) }
         ?: run { tokenFile.delete(); wipeCache(); null }
 
-    fun removeToken() { tokenFile.delete(); wipeCache(); rejectedFingerprint = null }
-    fun wipeCache() { cacheFile.delete() }
+    @Synchronized fun removeToken() { tokenFile.delete(); wipeCache(); rejectedFingerprint = null }
+    @Synchronized fun wipeCache() { cacheFile.delete() }
+
+    /** Under the same lock as save/remove: false (nothing written) if [token] is no longer the saved one; a write failure is swallowed. */
+    @Synchronized fun saveCacheIfCurrent(token: String, snapshot: HealthSnapshot, retrievedAt: Long): Boolean {
+        if (token() != token) return false
+        runCatching { saveCache(token, snapshot, retrievedAt) }
+        return true
+    }
 
     fun markRejected(token: String) { rejectedFingerprint = fingerprint(token) }
     fun isRejected(token: String) = rejectedFingerprint == fingerprint(token)

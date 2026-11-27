@@ -24,6 +24,7 @@ internal object HealthEvidence {
     const val DAY_NOTE = "Daily totals use the dashboard's stored day boundaries (mostly UTC); timezone only sets window dates."
     const val URGENT_MESSAGE = "This may need urgent care. Call your local emergency number (112 in the EU) or get medical help now."
     const val CRISIS_MESSAGE = URGENT_MESSAGE + " If you are thinking about harming yourself, please reach out now. In Germany: Telefonseelsorge 0800 111 0 111 (free, 24/7)."
+    private const val ANOMALY_RESERVE = 400
     private const val NO_WORKOUTS = "No workout records are provided."
 
     private val urgent = Regex(
@@ -220,8 +221,15 @@ internal object HealthEvidence {
                 parts += if (s.isNull("steps_goal_streak_days")) "no confirmed step goal" else "step-goal streak ${s.optInt("steps_goal_streak_days")} days (goal ${s.optInt("goal")})"
             }
             val anomalies = w.optJSONArray("anomalies")
-            parts += if (anomalies == null || anomalies.length() == 0) "anomalies: none" else "anomalies: " + (0 until anomalies.length()).mapNotNull { anomalies.optJSONObject(it) }.joinToString("; ") {
-                "${safeDate(it.text("date")) ?: "?"} ${safeWord(it.text("type"))} ${it.num("value")?.let { v -> i0(v) } ?: "?"} vs avg ${it.num("avg")?.let { v -> i0(v) } ?: "?"}"
+            parts += if (anomalies == null || anomalies.length() == 0) "anomalies: none" else {
+                val entries = (0 until anomalies.length()).mapNotNull { anomalies.optJSONObject(it) }.map {
+                    "${safeDate(it.text("date")) ?: "?"} ${safeWord(it.text("type"))} ${it.num("value")?.let { v -> i0(v) } ?: "?"} vs avg ${it.num("avg")?.let { v -> i0(v) } ?: "?"}"
+                }
+                // Whole entries only, while the evidence stays inside the budget (reserve room for the profile line and the omission marker).
+                val base = estimateTokens((core + parts).joinToString("\n")) + ANOMALY_RESERVE
+                var used = 0
+                val kept = entries.takeWhile { e -> (used + estimateTokens("$e; ")).let { next -> (base + next <= MAX_TOKENS).also { ok -> if (ok) used = next } } }
+                "anomalies: " + kept.joinToString("; ") + if (kept.size < entries.size) "; +${entries.size - kept.size} more anomalies omitted" else ""
             }
             core += "[weekly_coach] " + parts.joinToString("; ")
         }

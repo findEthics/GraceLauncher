@@ -33,7 +33,8 @@ internal class HealthTurn(
         val failure: HealthFailure = try {
             val snapshot = fetch(token, zone.id, HealthEvidence.wantsWeekly(question))
             val at = now()
-            runCatching { vault.saveCache(token, snapshot, at) } // a cache write failure must not hide live data
+            // Removed/replaced mid-request: drop the results (and write no cache); a cache write failure must not hide live data.
+            if (!vault.saveCacheIfCurrent(token, snapshot, at)) return unavailable(question, if (vault.tokenSaved()) CHANGED else NO_TOKEN)
             return ready(question, snapshot.status, snapshot.contexts, HealthFreshness.Live(at))
         } catch (e: CancellationException) { throw e }
         catch (e: HealthFailure) { e }
@@ -61,6 +62,7 @@ internal class HealthTurn(
 
     companion object {
         const val NO_TOKEN = "no access token saved — add one in Advanced"
+        const val CHANGED = "access token changed — ask again"
         const val REJECTED = "access rejected — replace token in Advanced"
         /** Constant apart from the date: retrieved data and profile text never reach the system turn. */
         fun instructions(date: String, zoneId: String) = HEALTH_INSTRUCTIONS + "\nCurrent local date: $date; time zone: $zoneId."

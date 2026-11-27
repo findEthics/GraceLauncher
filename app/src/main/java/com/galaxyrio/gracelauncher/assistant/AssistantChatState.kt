@@ -25,6 +25,8 @@ internal data class ChatTurn(
     val shared: SharedTurn? = null,
     val notesData: NotesData? = null,
     val notesProposals: List<NotesProposal> = emptyList(),
+    /** The model saw a non-empty memory block for this turn, so its answer may repeat saved facts (RAM only). */
+    val usedMemory: Boolean = false,
 ) {
     /** What the model was actually sent for this turn (history replay and budgets). */
     val modelRequest get() = shared?.prompt ?: request
@@ -109,6 +111,7 @@ class AssistantChatState {
         turns = turns.map { if (it.id == id && !it.complete) it.copy(response = response, complete = complete,
             inContext = inContext, wikipediaSummaryGenerated = wikipediaSummaryGenerated) else it }
     }
+    internal fun markMemoryUsed(id: Long) { turns = turns.map { if (it.id == id) it.copy(usedMemory = true) else it } }
     internal fun newsStatus(id: Long, status: NewsStatus) {
         turns = turns.map { if (it.id == id && !it.complete) it.copy(newsStatus = status) else it }
     }
