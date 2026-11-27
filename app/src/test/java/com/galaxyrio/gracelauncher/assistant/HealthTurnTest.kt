@@ -96,4 +96,20 @@ class HealthTurnTest {
         val h = Harness({ _, _, _ -> error("no") }, HealthFixtures.vault()); h.ask("q")
         assertEquals(0, h.fetches); assertTrue(h.cards.single().freshness is HealthFreshness.Unavailable)
     }
+
+    @Test fun tokenRemovedDuringFetchDiscardsResultsAndWritesNoCache() = runBlocking {
+        lateinit var h: Harness
+        h = harness { _, _, w -> h.vault.removeToken(); HealthFixtures.snapshot(w) }
+        h.ask("q")
+        assertTrue(h.cards.single().freshness is HealthFreshness.Unavailable); assertFalse(h.inputs.single().contains("7412"))
+        assertFalse(h.vault.tokenSaved()); assertNull(h.vault.loadCache(TOKEN_A, h.now))
+    }
+
+    @Test fun tokenReplacedDuringFetchDiscardsOldResultsAndWritesNoCache() = runBlocking {
+        lateinit var h: Harness
+        h = harness { _, _, w -> h.vault.saveToken(TOKEN_B); HealthFixtures.snapshot(w) }
+        h.ask("q")
+        assertTrue(h.cards.single().freshness is HealthFreshness.Unavailable); assertFalse(h.inputs.single().contains("7412"))
+        assertNull(h.vault.loadCache(TOKEN_A, h.now)); assertNull(h.vault.loadCache(TOKEN_B, h.now))
+    }
 }

@@ -168,7 +168,7 @@ internal object TavilySearch {
             throw WebSearchFailure(WebSearchFailure.Reason.REQUEST)
     }
 
-    internal fun cleanExcerpt(content: String): String = content
+    internal fun cleanExcerpt(content: String): String = org.jsoup.parser.Parser.unescapeEntities(content, false) // snippets can carry literal &#10; / &amp;
         .replace(Regex("!\\[[^\\]]*\\]\\([^)]*\\)"), " ")
         .replace(Regex("(?im)^\\h*(?:Home(?:\\h*[>›»|].*)?|Menu|Skip to (?:main )?content)\\h*$"), " ")
         .replace(Regex("(?i)\\b(?:we use cookies|this (?:website|site) uses cookies)\\b[^.!?\\n]*(?:[.!?]|$)"), " ")

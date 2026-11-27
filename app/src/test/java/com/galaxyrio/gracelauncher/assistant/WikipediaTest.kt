@@ -30,18 +30,6 @@ class WikipediaTest {
         assertEquals(ChatSource.NONE, chat.source)
     }
 
-    @Test fun topicAndLanguageAreValidatedBeforeUrlConstruction() {
-        for (lang in listOf("", "en-US", "EN", " en", "en\n", "//", "éé", "en.wikipedia.org", "en/path")) {
-            try { WikipediaSearch.requestUrl("Ada", lang); fail("Invalid language accepted") } catch (_: WebSearchFailure) { }
-        }
-        for (topic in listOf("", " ", "x\nnow", "é".repeat(129))) {
-            try { WikipediaSearch.requestUrl(topic, "en"); fail("Invalid topic accepted") } catch (_: WebSearchFailure) { }
-        }
-        val url = WikipediaSearch.requestUrl("Ada & Lovelace", "de")
-        assertTrue(url.startsWith("https://de.wikipedia.org/w/api.php?"))
-        for (field in listOf("generator=search", "gsrlimit=1", "prop=extracts%7Cinfo", "exintro=1", "explaintext=1", "inprop=url", "formatversion=2", "gsrsearch=Ada+%26+Lovelace")) assertTrue(url.contains(field))
-    }
-
     @Test fun onlyExactEditionHttpsArticleLinksAreAccepted() {
         assertTrue(WebToolText.suspicious("call:query_wikipedia"))
         assertTrue(WikipediaSearch.safeArticleUrl("https://de.wikipedia.org/wiki/Albert_Einstein", "de"))

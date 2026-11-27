@@ -301,6 +301,7 @@ class AssistantController(private val context: Context, private val scope: Corou
                 val historyBudget = historyContextTokens(inputTokens, reserve)
                 val block = memoryBlockFor(request, minOf(MEMORY_BLOCK_MAX_TOKENS, historyBudget / 2))
                 val blockTokens = estimateTokens(block)
+                if (blockTokens > 0) chat.markMemoryUsed(turn)
                 val history = chat.context(historyBudget - blockTokens)
                 val webBudget = if (webSearch || news) minOf(MAX_WEB_CONTEXT_TOKENS,
                     CHAT_INPUT_TOKENS - inputTokens - usedHistoryTokens(history) - blockTokens) else 0
@@ -679,8 +680,8 @@ class AssistantController(private val context: Context, private val scope: Corou
         WebTurnEnv(selected, { context.getString(it) }, { spec ->
             if (inferStep != null) inferStep(spec.transcript, spec.next, spec.allowSearch) else webPass(spec)
         }),
-        // Notes history must not influence a third-party search query.
-        text, history, historyMessages(history.filter { it.source != ChatSource.NOTES }), search, onDetails, webBudget, source, wikipediaReader, memoryBlock, onResponse,
+        // Notes and memory-derived history must not influence a third-party search query.
+        text, history, historyMessages(networkHistory(history)), search, onDetails, webBudget, source, wikipediaReader, memoryBlock, onResponse,
     )
 
     private suspend fun webPass(spec: PassSpec): Message = withEngine(selected) {
@@ -775,6 +776,8 @@ class AssistantController(private val context: Context, private val scope: Corou
             minOf(requested, MAX_WEB_CONTEXT_TOKENS, CHAT_INPUT_TOKENS - estimateTokens(text) - usedHistoryTokens(history) - 512)
         internal fun wikipediaCallTokens(call: ToolCall): Int =
             estimateTokens(call.name) + estimateTokens(call.arguments.toString()) + 128
+        /** History a network-tool (Web/Wikipedia) pass may see: no Notes turns, no turns whose answer may repeat saved memory. */
+        internal fun networkHistory(history: List<ChatTurn>) = history.filter { it.source != ChatSource.NOTES && !it.usedMemory }
         internal fun historyContextTokens(inputTokens: Int, webSearch: Boolean): Int =
             if (webSearch) minOf(MAX_HISTORY_CONTEXT_TOKENS, CHAT_INPUT_TOKENS - inputTokens - WEB_CONTEXT_TOKENS)
             else CHAT_INPUT_TOKENS - inputTokens

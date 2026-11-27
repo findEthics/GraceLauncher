@@ -8,8 +8,11 @@ class WikipediaReaderTest {
     @Test fun discoverySendsOnlyTopicAndValidatedEdition() {
         val url = WikipediaReader.discoveryRequestUrl("Ada & Lovelace", "de")
         for (field in listOf("gsrlimit=3", "exchars=700", "exlimit=3", "ppprop=disambiguation", "gsrsearch=Ada+%26+Lovelace")) assertTrue(url.contains(field))
-        for (lang in listOf("", "EN", "en.evil", "en:443", "eng")) {
-            try { WikipediaReader.discoveryRequestUrl("Ada", lang); fail() } catch (_: WebSearchFailure) { }
+        for (lang in listOf("", "en-US", "EN", " en", "en\n", "//", "éé", "en.wikipedia.org", "en/path", "en.evil", "en:443", "eng")) {
+            try { WikipediaReader.discoveryRequestUrl("Ada", lang); fail(lang) } catch (_: WebSearchFailure) { }
+        }
+        for (topic in listOf("", " ", "x\nnow", "é".repeat(129))) {
+            try { WikipediaReader.discoveryRequestUrl(topic, "en"); fail(topic) } catch (_: WebSearchFailure) { }
         }
     }
 

@@ -130,4 +130,12 @@ class HealthEvidenceTest {
         for (q in listOf("How were my steps last week?", "Summarize my recent sleep.", "Help me ease back into weight training.", "Wie war mein Schlaf?"))
             assertNull(q, HealthEvidence.urgentMessage(q))
     }
+
+    @Test fun manyAnomaliesStayWithinBudgetWithOmissionMarker() {
+        val anomalies = (0 until 1000).joinToString(",", "[", "]") { """{"date":"2026-11-14","type":"low_steps","value":${2100 + it},"avg":7400}""" }
+        val weekly = org.json.JSONObject(HealthFixtures.weekly.toString().replace(Regex("\"anomalies\":\\[.*?\\]"), "\"anomalies\":$anomalies"))
+        val e = build(chat(), weekly).text
+        assertTrue("${estimateTokens(e)} tokens", estimateTokens(e) <= HealthEvidence.MAX_TOKENS)
+        assertTrue(e.contains("2026-11-14 low_steps 2100 vs avg 7400")); assertTrue(e, e.contains("more anomalies omitted"))
+    }
 }

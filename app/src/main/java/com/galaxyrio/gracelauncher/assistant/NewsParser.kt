@@ -17,6 +17,8 @@ internal data class NewsItem(
 /** RSS 2.0 and Atom via Jsoup's XML parser (no entity resolution, same behavior on JVM and device). Never throws. */
 internal object NewsParser {
     private const val MAX_DESCRIPTION_BYTES = 800
+    private const val MAX_TITLE_BYTES = 300
+    private const val MAX_FUTURE_MS = 3_600_000L
     private val fallbackDates = listOf("EEE, d MMM yyyy HH:mm:ss z", "d MMM yyyy HH:mm:ss z", "EEE, d MMM yyyy HH:mm z")
         .map { DateTimeFormatter.ofPattern(it, Locale.ENGLISH) }
 
@@ -27,8 +29,10 @@ internal object NewsParser {
             if (title.isBlank() || !WebSource.safeUrl(link)) return@mapNotNull null
             val description = Jsoup.parse(text(e, "description", "summary", "content")).text().replace(Regex("\\s+"), " ").trim()
             val date = text(e, "pubDate", "published", "updated", "dc:date")
-            NewsItem(feed.id, feed.category, feed.publisher, title, link, AssistantController.utf8Prefix(description, MAX_DESCRIPTION_BYTES),
-                parseDate(date) ?: fetchedAtMs, fetchedAtMs)
+            // A date more than 1 h ahead of the fetch is a feed error: use the fetch time so it cannot pin itself to the top.
+            val published = parseDate(date)?.takeIf { it <= fetchedAtMs + MAX_FUTURE_MS } ?: fetchedAtMs
+            NewsItem(feed.id, feed.category, feed.publisher, AssistantController.utf8Prefix(title, MAX_TITLE_BYTES), link,
+                AssistantController.utf8Prefix(description, MAX_DESCRIPTION_BYTES), published, fetchedAtMs)
         }
     }.getOrDefault(emptyList())
 

@@ -128,4 +128,13 @@ class NewsRepositoryTest {
         repo.ensureFresh(1_000)
         assertTrue(repo.lastOutcomes.all { it.reason == null }); assertEquals(2, repo.lastOutcomes.size)
     }
+
+    @Test fun archiveItemsOlderThan72hAreNotReturnedEvenWhenRefreshFails() = runBlocking {
+        val old = NewsItem("a", "general", "P", "Old", "https://x.example/old", "d", T0 - 10 * 86_400_000L, T0 - 10 * 86_400_000L)
+        val recent = NewsItem("a", "general", "P", "Recent", "https://x.example/new", "d", T0 - 3_600_000L, T0 - 3_600_000L)
+        store.archive = NewsArchive(listOf(old, recent), T0 - 3_600_000L)
+        fetch = { throw IOException("offline") }
+        val r = repo().ensureFresh(1_000)
+        assertEquals(listOf("Recent"), r.items.map { it.title })
+    }
 }

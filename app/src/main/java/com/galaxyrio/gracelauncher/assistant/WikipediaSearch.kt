@@ -80,13 +80,6 @@ internal object WikipediaSearch {
             uri.path.split('/').none { it == "." || it == ".." }
     }.getOrDefault(false)
 
-    fun requestUrl(topic: String, lang: String): String {
-        validate(topic, lang) // Before constructing any host or opening a connection.
-        return "https://$lang.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1" +
-            "&prop=extracts%7Cinfo&inprop=url&exintro=1&explaintext=1&format=json&formatversion=2&gsrsearch=" +
-            URLEncoder.encode(topic, "UTF-8")
-    }
-
     fun recoveredCall(text: String): com.google.ai.edge.litertlm.ToolCall? = runCatching {
         val name = listOf("query_wikipedia", "read_wikipedia_sections").singleOrNull {
             text.startsWith("<|tool_call>call:$it>")
@@ -120,68 +113,6 @@ internal object WikipediaSearch {
             }
             else -> reject()
         }
-    }
-
-    internal fun parse(body: String, lang: String): List<WebSource> {
-        validate("topic", lang)
-        if (body.toByteArray(Charsets.UTF_8).size > 65_536) throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-        val root = JSONObject(body)
-        if (root.has("error") || root.has("warnings")) throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-        val pages = root.optJSONObject("query")?.optJSONArray("pages")
-            ?: throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-        val page = pages.optJSONObject(0) ?: throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-        val title = (page.opt("title") as? String).orEmpty()
-            .filterNot { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }.trim()
-        val content = (page.opt("extract") as? String).orEmpty().trim()
-        val url = (page.opt("fullurl") as? String).orEmpty()
-        if (page.has("missing") || page.optInt("ns", -1) != 0 || title.isBlank() || content.isBlank() || !safeArticleUrl(url, lang))
-            throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-        return listOf(WebSource(AssistantController.evidencePrefix(title, 160), url,
-            AssistantController.evidencePrefix(content, 6000), provider = ChatSource.WIKIPEDIA))
-    }
-
-    /** No redirects, retries, error-body logging, credentials, or transcript uploads. */
-    suspend fun search(topic: String, lang: String): List<WebSource> {
-        val url = requestUrl(topic, lang)
-        try {
-            return withTimeout(20_000) {
-                withContext(Dispatchers.IO) {
-                    val connection = URL(url).openConnection() as HttpURLConnection
-                    coroutineScope {
-                        val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
-                            try { awaitCancellation() } finally { connection.disconnect() }
-                        }
-                        try {
-                            connection.apply {
-                                requestMethod = "GET"; instanceFollowRedirects = false
-                                connectTimeout = 10_000; readTimeout = 10_000
-                                setRequestProperty("User-Agent", "GraceLauncher/${BuildConfig.VERSION_NAME} (Wikipedia grounded answers; https://github.com/Galaxy-rio/GraceLauncher/blob/master/README.md)")
-                                setRequestProperty("Accept", "application/json")
-                            }
-                            if (connection.responseCode != 200) throw WebSearchFailure(WebSearchFailure.Reason.NETWORK)
-                            val bytes = connection.inputStream.use { input ->
-                                val buffer = ByteArray(65_537)
-                                var size = 0
-                                while (size < buffer.size) {
-                                    currentCoroutineContext().ensureActive()
-                                    val count = input.read(buffer, size, buffer.size - size)
-                                    if (count < 0) break
-                                    size += count
-                                }
-                                buffer.copyOf(size)
-                            }
-                            if (bytes.size > 65_536) throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-                            parse(String(bytes, Charsets.UTF_8), lang)
-                        } finally { cancellation.cancel(); connection.disconnect() }
-                    }
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            throw WebSearchFailure(WebSearchFailure.Reason.NETWORK)
-        } catch (e: CancellationException) { throw e }
-        catch (e: WebSearchFailure) { throw e }
-        catch (_: Exception) { throw WebSearchFailure(WebSearchFailure.Reason.NETWORK) }
     }
 
     internal suspend fun fetch(url: String, maxDecodedBytes: Int): String = withContext(Dispatchers.IO) {

@@ -163,4 +163,7 @@ class WebFreshnessTest {
         assertEquals(candidates.take(3).map { it.url }, selected.evidence.map { it.url })
         assertTrue(selected.displayed.all { WebSource.safeUrl(it.url) && it.content.isNotBlank() })
     }
+
+    @Test fun excerptHtmlEntitiesAreDecodedAndWhitespaceNormalized() =
+        assertEquals("Fish & chips first line second line", TavilySearch.cleanExcerpt("Fish &amp; chips first line&#10;second line"))
 }
