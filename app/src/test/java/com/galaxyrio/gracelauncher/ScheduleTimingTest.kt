@@ -3,14 +3,18 @@ package com.galaxyrio.gracelauncher
 import com.galaxyrio.gracelauncher.data.CountdownUnit
 import com.galaxyrio.gracelauncher.data.ScheduleEvent
 import com.galaxyrio.gracelauncher.data.agendaDays
+import com.galaxyrio.gracelauncher.data.calendarQueryRange
 import com.galaxyrio.gracelauncher.data.distinctScheduleEvents
 import com.galaxyrio.gracelauncher.data.eventCountdown
 import com.galaxyrio.gracelauncher.data.visibleScheduleEvents
+import com.galaxyrio.gracelauncher.ui.overlays.agendaTimeFormatter
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleTimingTest {
@@ -171,5 +175,38 @@ class ScheduleTimingTest {
         assertEquals(listOf(today, today.plusDays(1)), days.keys.toList())
         assertEquals(listOf(first), days[today])
         assertEquals(listOf(second), days[today.plusDays(1)])
+    }
+
+    @Test
+    fun agendaShowsZeroLengthMidnightEventsOnTheirStartDate() {
+        val zone = ZoneId.of("Europe/Berlin")
+        val midnight = LocalDate.parse("2026-11-28").atStartOfDay(zone).toInstant()
+        val instant = event(midnight, midnight)
+        val normal = event(midnight, midnight.plusSeconds(86400)).copy(id = 2)
+        val allDay = event(Instant.parse("2026-11-28T00:00:00Z"), Instant.parse("2026-11-29T00:00:00Z"), true).copy(id = 3)
+        val days = agendaDays(listOf(instant, normal, allDay), LocalDate.parse("2026-11-27"), zone)
+        assertEquals(listOf(instant, normal, allDay), days[LocalDate.parse("2026-11-28")])
+        assertEquals(null, days[LocalDate.parse("2026-11-29")])
+    }
+
+    @Test
+    fun calendarQueryCoversTheWholeLastDisplayedLocalDateAcrossDst() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        val fall = calendarQueryRange(LocalDate.parse("2026-10-20").atTime(0, 15).atZone(berlin).toInstant(), berlin)
+        val lateEvent = LocalDate.parse("2026-11-02").atTime(23, 30).atZone(berlin).toInstant()
+        assertTrue(lateEvent.toEpochMilli() < fall.last)
+        assertTrue(fall.last >= LocalDate.parse("2026-11-03").atStartOfDay(berlin).toInstant().toEpochMilli())
+        val spring = calendarQueryRange(LocalDate.parse("2026-03-20").atTime(0, 15).atZone(berlin).toInstant(), berlin)
+        val springEnd = LocalDate.parse("2026-04-03").atStartOfDay(berlin).toInstant().toEpochMilli()
+        assertTrue(spring.last >= springEnd)
+    }
+
+    @Test
+    fun agendaTimeFormatterFollowsTheGivenZone() {
+        val at = Instant.parse("2026-06-01T12:00:00Z")
+        val berlin = agendaTimeFormatter("HH:mm", Locale.ENGLISH, ZoneId.of("Europe/Berlin")).format(at)
+        val london = agendaTimeFormatter("HH:mm", Locale.ENGLISH, ZoneId.of("Europe/London")).format(at)
+        assertEquals("14:00", berlin)
+        assertEquals("13:00", london)
     }
 }

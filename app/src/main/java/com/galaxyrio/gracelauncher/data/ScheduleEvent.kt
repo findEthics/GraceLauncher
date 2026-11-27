@@ -41,7 +41,10 @@ fun agendaDays(
     val horizon = today.plusDays(dayCount)
     events.sortedBy { it.localBoundary(it.startsAt, zone) }.forEach { event ->
         var day = maxOf(today, event.localBoundary(event.startsAt, zone).atZone(zone).toLocalDate())
-        val lastDay = event.localBoundary(event.endsAt, zone).minusNanos(1).atZone(zone).toLocalDate()
+        val start = event.localBoundary(event.startsAt, zone)
+        val end = event.localBoundary(event.endsAt, zone)
+        // Instant events end on their start day; only positive-length events have an exclusive end.
+        val lastDay = (if (end > start) end.minusNanos(1) else start).atZone(zone).toLocalDate()
         while (day <= lastDay && day < horizon) {
             days.getOrPut(day) { mutableListOf() }.add(event)
             day = day.plusDays(1)
