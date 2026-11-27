@@ -186,11 +186,15 @@ private fun NewAgendaEvent(onClick: () -> Unit) {
     }
 }
 
+internal fun agendaTimeFormatter(pattern: String, locale: java.util.Locale, zone: ZoneId): DateTimeFormatter =
+    DateTimeFormatter.ofPattern(pattern, locale).withZone(zone)
+
 @Composable
 private fun AgendaEvent(event: ScheduleEvent, now: Instant, onClick: () -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val clockPattern = if (DateFormat.is24HourFormat(LocalContext.current)) "HH:mm" else "h:mm a"
-    val timeFormat = remember(locale, clockPattern) { DateTimeFormatter.ofPattern(clockPattern, locale).withZone(ZoneId.systemDefault()) }
+    val zone = ZoneId.systemDefault()
+    val timeFormat = remember(locale, clockPattern, zone) { agendaTimeFormatter(clockPattern, locale, zone) }
     Row(
         Modifier.fillMaxWidth().heightIn(min = if (event.isAllDay) 48.dp else 66.dp).testTag("agenda_event:${event.id}")
             .clip(RoundedCornerShape(16.dp))

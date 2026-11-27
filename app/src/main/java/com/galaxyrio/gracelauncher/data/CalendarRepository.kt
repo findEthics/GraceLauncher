@@ -5,13 +5,22 @@ import android.provider.CalendarContract
 import com.galaxyrio.gracelauncher.R
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/**
+ * Epoch-millis query range. The start keeps a day of padding for UTC all-day instances that may still be today;
+ * the end is local midnight after the 14th displayed date, so DST days cannot truncate the last day.
+ */
+internal fun calendarQueryRange(now: Instant, zone: ZoneId): LongRange =
+    now.minus(Duration.ofDays(1)).toEpochMilli()..
+        now.atZone(zone).toLocalDate().plusDays(14).atStartOfDay(zone).toInstant().toEpochMilli()
 
 class CalendarRepository(private val context: Context) {
     suspend fun upcomingEvents(): List<ScheduleEvent> = withContext(Dispatchers.IO) {
         val now = Instant.now()
-        val horizon = now.plus(Duration.ofDays(14))
+        val range = calendarQueryRange(now, ZoneId.systemDefault())
         val projection = arrayOf(
             CalendarContract.Instances.EVENT_ID,
             CalendarContract.Instances.TITLE,
@@ -25,9 +34,8 @@ class CalendarRepository(private val context: Context) {
         CalendarContract.Instances.query(
             context.contentResolver,
             projection,
-            // Include UTC all-day instances that may still be today in the user's zone.
-            now.minus(Duration.ofDays(1)).toEpochMilli(),
-            horizon.toEpochMilli(),
+            range.first,
+            range.last,
         )?.use { cursor ->
             val idIndex = cursor.getColumnIndexOrThrow(CalendarContract.Instances.EVENT_ID)
             val titleIndex = cursor.getColumnIndexOrThrow(CalendarContract.Instances.TITLE)
