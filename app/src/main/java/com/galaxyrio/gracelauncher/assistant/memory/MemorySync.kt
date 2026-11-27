@@ -15,6 +15,8 @@ internal interface MemoryLocalStore {
     fun enqueue(op: OutboxOp)
     fun removeOp(key: String)
     fun bumpAttempts(key: String)
+    /** Run [block] all-or-nothing: if it throws, every store write inside is rolled back. */
+    fun atomically(block: () -> Unit) = block()
     fun loadCursor(): Long
     fun saveCursor(value: Long)
     fun lastSyncAt(): Long?
@@ -43,8 +45,8 @@ internal class MemorySync(
 ) {
     private val lock = Mutex()
 
-    /** Commit a confirmed local change: mirror first (works offline), then queue it for the server. */
-    fun record(result: LocalResult) {
+    /** Commit a confirmed local change: mirror + outbox op in one transaction (works offline, never one without the other). */
+    fun record(result: LocalResult) = store.atomically {
         store.upsert(result.changed)
         store.delete(result.removedIds)
         store.enqueue(result.op)

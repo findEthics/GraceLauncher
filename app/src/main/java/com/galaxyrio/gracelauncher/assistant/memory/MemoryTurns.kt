@@ -87,11 +87,13 @@ internal class MemoryTurns(
     fun save(card: MemoryCard.Save): MemoryCard {
         val d = card.draft
         val subject = d.subject.trim()
-        if (subject.isEmpty() || subject.length > SUBJECT_MAX || subjectKey(subject).isEmpty() || d.body.isBlank() || d.body.length > BODY_MAX)
+        val key = subjectKey(subject)
+        // The server checks the normalized key too (ß→ss can double it).
+        if (subject.isEmpty() || subject.length > SUBJECT_MAX || key.isEmpty() || key.length > SUBJECT_MAX || d.body.isBlank() || d.body.length > BODY_MAX)
             return card.copy(invalid = true)
         val now = clock()
         val entry = MemoryEntry(
-            id = newId(), type = d.type, subject = subject, subjectKey = subjectKey(subject), body = d.body,
+            id = newId(), type = d.type, subject = subject, subjectKey = key, body = d.body,
             occurredAt = d.occurredAt.takeIf { d.type == MemoryType.EVENT }, validFrom = now, createdAt = now,
         )
         sync.record(saveLocally(store.entries(), entry, card.replaceId))

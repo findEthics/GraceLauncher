@@ -7,6 +7,8 @@ internal class RoomMemoryStore(
     private val dao: MemoryDao,
     private val inTransaction: (() -> Unit) -> Unit = { it() },
 ) : MemoryLocalStore {
+    override fun atomically(block: () -> Unit) = inTransaction(block)
+
     override fun entries(): List<MemoryEntry> = dao.entries().mapNotNull(::toEntry)
 
     override fun upsert(items: List<MemoryEntry>) {

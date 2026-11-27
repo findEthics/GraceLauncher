@@ -43,6 +43,14 @@ class MemoryTurnsTest {
         assertTrue((bad as MemoryCard.Save).invalid); assertTrue(store.entries.isEmpty())
     }
 
+    @Test fun subjectWhoseNormalizedKeyExceedsServerLimitIsRejectedLocally() {
+        val card = start(MemoryCommand.Remember("Milk is in the fridge")) as MemoryCard.Save
+        fun saveSubject(subject: String) = turns.save(card.copy(draft = card.draft.copy(subject = subject)))
+        assertEquals(MemoryCard.Note(NoteKind.SAVED), saveSubject("\u00df".repeat(100))) // key = 200 chars: server accepts
+        assertTrue((saveSubject("\u00df".repeat(101)) as MemoryCard.Save).invalid) // key = 202 chars: server would reject
+        assertEquals(1, store.entries.size)
+    }
+
     @Test fun sameKeyDefaultsToReplaceAndSupersedes() {
         saveText("My wifi password hint is blue")
         val card = runBlocking { turns.start(MemoryCommand.Remember("My wifi password hint is green"), emptyList()) { """{"subject":"wifi hint"}""" } } as MemoryCard.Save
