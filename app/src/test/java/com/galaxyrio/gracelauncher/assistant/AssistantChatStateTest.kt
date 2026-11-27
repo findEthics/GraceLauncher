@@ -316,4 +316,22 @@ class AssistantChatStateTest {
         assertEquals(expected, AssistantController.usedHistoryTokens(history))
         assertTrue(AssistantController.historyResponse(latest).contains("(example.org)"))
     }
+
+    @Test fun selectingNewsFiresPrefetchHookOnlyForNewsAndClearResets() {
+        val chat = AssistantChatState()
+        var prefetches = 0
+        chat.onNewsSelected = { prefetches++ }
+        chat.source = ChatSource.WEB; assertEquals(0, prefetches)
+        chat.source = ChatSource.NEWS; assertEquals(1, prefetches)
+        chat.clear(); assertEquals(ChatSource.NONE, chat.source)
+        chat.applyShortcut(ChatShortcut.CLEAR_CHIPS); assertEquals(ChatSource.NONE, chat.source)
+    }
+    @Test fun newsStatusAndCardsAttachToOpenTurnAndNewsTurnsShowRichCards() {
+        val chat = AssistantChatState()
+        val id = chat.begin("news", false, source = ChatSource.NEWS)
+        chat.newsStatus(id, NewsStatus.Fresh(5)); chat.searchDetails(id, listOf(WebSource("t", "https://a.example/1", "c", provider = ChatSource.NEWS)), "")
+        val turn = chat.turns.single()
+        assertEquals(NewsStatus.Fresh(5), turn.newsStatus); assertTrue(turn.richSources); assertFalse(turn.webSearch)
+        assertEquals(ChatSource.NEWS, turn.source)
+    }
 }

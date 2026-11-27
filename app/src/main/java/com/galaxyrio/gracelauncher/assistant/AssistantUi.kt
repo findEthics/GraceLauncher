@@ -120,6 +120,7 @@ private fun SlashCommand.chip(): MemoryChip? = when (this) {
 
 private fun SlashCommand.source(): ChatSource? = when (this) {
     SlashCommand.WEB -> ChatSource.WEB
+    SlashCommand.NEWS -> ChatSource.NEWS
     SlashCommand.WIKIPEDIA -> ChatSource.WIKIPEDIA
     SlashCommand.HEALTH -> ChatSource.HEALTH
     SlashCommand.NOTES -> ChatSource.NOTES
@@ -128,6 +129,7 @@ private fun SlashCommand.source(): ChatSource? = when (this) {
 
 private fun SlashCommand.description() = when (this) {
     SlashCommand.WEB -> R.string.slash_web
+    SlashCommand.NEWS -> R.string.slash_news
     SlashCommand.WIKIPEDIA -> R.string.slash_wikipedia
     SlashCommand.HEALTH -> R.string.slash_health
     SlashCommand.NOTES -> R.string.slash_notes
@@ -155,6 +157,7 @@ private fun sourceLabel(source: ChatSource) = when (source) {
     ChatSource.WIKIPEDIA -> R.string.assistant_wikipedia
     ChatSource.HEALTH -> R.string.assistant_health
     ChatSource.NOTES -> R.string.assistant_notes
+    ChatSource.NEWS -> R.string.assistant_news
     else -> R.string.assistant_web_search
 }
 
@@ -190,6 +193,7 @@ internal fun AssistantChatWindow(
     val send = { if (!busy && (chat.draft.isNotBlank() || chat.memoryChip == MemoryChip.RECALL)) onSend() }
     val messageDescription = stringResource(R.string.assistant_message)
     val removeWebDescription = stringResource(R.string.assistant_remove_web_search)
+    val removeNewsDescription = stringResource(R.string.assistant_remove_news)
     val removeWikipediaDescription = stringResource(R.string.assistant_remove_wikipedia)
     val removeHealthDescription = stringResource(R.string.assistant_remove_health)
     val removeNotesDescription = stringResource(R.string.assistant_remove_notes)
@@ -260,12 +264,14 @@ internal fun AssistantChatWindow(
                                 if (turn.webSearch) Text(stringResource(R.string.assistant_web_search), style = MaterialTheme.typography.labelSmall)
                                 if (turn.source == ChatSource.WIKIPEDIA) Text(stringResource(R.string.assistant_wikipedia), style = MaterialTheme.typography.labelSmall)
                                 if (turn.source == ChatSource.HEALTH) Text(stringResource(R.string.assistant_health), style = MaterialTheme.typography.labelSmall)
+                                if (turn.source == ChatSource.NEWS) Text(stringResource(R.string.assistant_news), style = MaterialTheme.typography.labelSmall)
                                 if (turn.searchWarning.isNotBlank()) Text(turn.searchWarning,
                                     Modifier.testTag("assistant_search_warning:${turn.id}"), color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall)
                                 Text(turn.response.ifBlank { stringResource(R.string.assistant_processing) },
                                     Modifier.testTag("assistant_response:${turn.id}"))
                                 turn.healthCard?.let { HealthStatusCard(turn.id, it) }
+                                turn.newsStatus?.let { NewsStatusLine(turn.id, it) }
                                 turn.memoryCard?.let { MemoryCardView(turn.id, it, memoryActions) }
                                 turn.notesData?.takeIf { it.successful }?.let { data ->
                                     OutlinedCard(onClick = onNotesOpen, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("assistant_notes_card:${turn.id}")) {
@@ -278,14 +284,14 @@ internal fun AssistantChatWindow(
                                     }
                                 }
                                 turn.notesProposals.forEach { p -> NotesProposalCard(turn.id, p, onNotesEdit, onNotesAdd, onNotesDismiss) }
-                                if (turn.webSearch && turn.complete && turn.inContext && turn.response.isNotBlank() &&
+                                if (turn.richSources && turn.complete && turn.inContext && turn.response.isNotBlank() &&
                                     turn.searchWarning.isBlank() && turn.sources.isNotEmpty()) {
                                     Text(pluralStringResource(R.plurals.assistant_web_results_disclosure, turn.sources.size, turn.sources.size),
                                         Modifier.padding(top = 8.dp).testTag("assistant_web_results_disclosure:${turn.id}"),
                                         style = MaterialTheme.typography.bodySmall)
                                 }
                                 turn.sources.forEachIndexed { index, source ->
-                                    if (turn.webSearch) WebSourceCard(turn.id, index, turn.number(index), source, uriHandler)
+                                    if (turn.richSources) WebSourceCard(turn.id, index, turn.number(index), source, uriHandler)
                                     else TextButton(onClick = { if (WebSource.safeUrl(source.url)) runCatching { uriHandler.openUri(source.url) } },
                                         modifier = Modifier.testTag("assistant_source:${turn.id}:$index")) {
                                         Text("[${turn.number(index)}] ${source.title} — ${URI(source.url).host}" +
@@ -321,8 +327,8 @@ internal fun AssistantChatWindow(
                     if (chat.source != ChatSource.NONE) InputChip(selected = true,
                         onClick = { chat.source = ChatSource.NONE },
                         label = { Text(stringResource(sourceLabel(chat.source))) }, trailingIcon = { Text("×") },
-                        modifier = Modifier.testTag(when (chat.source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; ChatSource.NOTES -> "assistant_notes_chip"; else -> "assistant_web_chip" })
-                            .semantics { contentDescription = when (chat.source) { ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; ChatSource.NOTES -> removeNotesDescription; else -> removeWebDescription } })
+                        modifier = Modifier.testTag(when (chat.source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; ChatSource.NOTES -> "assistant_notes_chip"; ChatSource.NEWS -> "assistant_news_chip"; else -> "assistant_web_chip" })
+                            .semantics { contentDescription = when (chat.source) { ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; ChatSource.NOTES -> removeNotesDescription; ChatSource.NEWS -> removeNewsDescription; else -> removeWebDescription } })
                 }
                 if (slashRows.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = SlashListMaxHeight).padding(vertical = 4.dp)
                     .testTag("assistant_slash_popup").semantics { contentDescription = slashDescription },
@@ -404,7 +410,7 @@ internal fun AssistantChatWindow(
                                 shape = RoundedCornerShape(28.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.onPreviewKeyEvent(handleShortcut).testTag("assistant_tools_menu")) {
-                                for (source in listOf(ChatSource.WEB, ChatSource.WIKIPEDIA) +
+                                for (source in listOf(ChatSource.WEB, ChatSource.NEWS, ChatSource.WIKIPEDIA) +
                                     (if (healthAvailable) listOf(ChatSource.HEALTH) else emptyList()) +
                                     (if (notesAvailable) listOf(ChatSource.NOTES) else emptyList())) {
                                     val interaction = remember { MutableInteractionSource() }
@@ -412,7 +418,7 @@ internal fun AssistantChatWindow(
                                         leadingIcon = { Checkbox(checked = chat.source == source, onCheckedChange = null) },
                                         onClick = { chat.source = if (chat.source == source) ChatSource.NONE else source; chat.toolsMenuOpen = false },
                                         interactionSource = interaction,
-                                        modifier = Modifier.highlightWhenActive(interaction).testTag(when (source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_option"; ChatSource.HEALTH -> "assistant_health_option"; ChatSource.NOTES -> "assistant_notes_option"; else -> "assistant_web_search_option" }).semantics {
+                                        modifier = Modifier.highlightWhenActive(interaction).testTag(when (source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_option"; ChatSource.HEALTH -> "assistant_health_option"; ChatSource.NOTES -> "assistant_notes_option"; ChatSource.NEWS -> "assistant_news_option"; else -> "assistant_web_search_option" }).semantics {
                                             role = Role.Checkbox; toggleableState = ToggleableState(chat.source == source)
                                         })
                                 }
@@ -477,6 +483,19 @@ private fun SharedBlockView(block: SharedBlock, reserve: Boolean, busy: Boolean,
             }
         }
     }
+}
+
+/** App-owned freshness line of a News reply; relative time is computed when drawn. */
+@Composable
+private fun NewsStatusLine(turnId: Long, status: NewsStatus) {
+    val now = System.currentTimeMillis()
+    fun rel(at: Long) = android.text.format.DateUtils.getRelativeTimeSpanString(at, now, android.text.format.DateUtils.MINUTE_IN_MILLIS).toString() // localized
+    val text = when (status) {
+        is NewsStatus.Fresh -> stringResource(R.string.assistant_news_fresh, rel(status.updatedAtMs))
+        is NewsStatus.Cached -> stringResource(R.string.assistant_news_cached, if (status.updatedAtMs > 0) rel(status.updatedAtMs) else "?")
+        NewsStatus.WebFallback -> stringResource(R.string.assistant_news_fallback)
+    }
+    Text(text, Modifier.padding(top = 8.dp).testTag("assistant_news_status:$turnId"), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

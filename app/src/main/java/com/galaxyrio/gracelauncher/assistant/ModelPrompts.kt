@@ -23,6 +23,10 @@ internal fun modelRetrievalInstructions(model: AssistantModel, system: String, s
         "After the tool returns, answer only from its evidence.\n" + system
 }
 
+/** News is one tool-free pass; the smallest Qwen is also told not to answer from memory when the items miss the question. */
+internal fun modelNewsInstructions(model: AssistantModel, system: String): String =
+    if (model == AssistantModel.Qwen2_5_1_5B) system + "\nIf no numbered item answers the question, say that; never answer from memory." else system
+
 internal fun modelSavedInstructions(model: AssistantModel, system: String): String =
     if (model == AssistantModel.Gemma4 || model == AssistantModel.Gemma4E4B)
         system + "\nRepeat each source's exact Headline in your answer, followed by its summary and numbered citation."

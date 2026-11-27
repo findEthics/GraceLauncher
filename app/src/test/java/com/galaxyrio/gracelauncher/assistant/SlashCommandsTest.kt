@@ -5,12 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SlashCommandsTest {
-    private val all = listOf(WEB, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY)
+    private val all = listOf(WEB, NEWS, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY)
 
     @Test fun loneSlashShowsAllRowsInFixedOrder() = assertEquals(all, slashSuggestions("/", true))
     @Test fun healthRowOnlyWithToken() = assertEquals(all - HEALTH, slashSuggestions("/", false))
     @Test fun prefixMatches() {
         assertEquals(listOf(WEB, WIKIPEDIA), slashSuggestions("/w", true))
+        assertEquals(listOf(NEWS), slashSuggestions("/ne", true))
+        assertEquals(listOf(NEWS), slashSuggestions("/NEWS", false))
         assertEquals(listOf(WIKIPEDIA), slashSuggestions("/wi", true))
         assertEquals(listOf(FORGET), slashSuggestions("/del", true))
         assertEquals(listOf(PURGE), slashSuggestions("/er", true))
@@ -40,6 +42,8 @@ class SlashCommandsTest {
         assertEquals(ChatSource.WIKIPEDIA to "Tokyo", parseSourcePrefix("/wiki Tokyo", false))
         assertEquals(ChatSource.HEALTH to "how am I", parseSourcePrefix("/health how am I", true))
         assertEquals(ChatSource.WEB to "a\nb", parseSourcePrefix("/WEB   a\nb", true))
+        assertEquals(ChatSource.NEWS to "latest tech news", parseSourcePrefix("/news latest tech news", false))
+        assertEquals(ChatSource.NEWS to "x", parseSourcePrefix("/NEWS  x", true))
     }
     @Test fun sourcePrefixRejects() {
         assertNull(parseSourcePrefix("/health x", false))

@@ -533,6 +533,12 @@
     <string name="assistant_wikipedia_contributors">Wikipedia contributors</string>
     <string name="assistant_wikipedia_adapted">Generated/adapted summary of the linked Wikipedia article excerpts. Licensed under CC BY-SA 4.0.</string>
     <string name="assistant_health">Health</string>
+    <string name="assistant_news">News</string>
+    <string name="assistant_remove_news">Remove News</string>
+    <string name="assistant_news_fresh">News · updated %1$s</string>
+    <string name="assistant_news_cached">News · cached %1$s (offline)</string>
+    <string name="assistant_news_fallback">News · web fallback</string>
+    <string name="assistant_news_unavailable">No news available right now: the feeds and web search could not be reached. Try again when online.</string>
     <string name="assistant_remove_health">Remove Health</string>
     <string name="assistant_health_live">Health dashboard · Live · retrieved %1$s</string>
     <string name="assistant_health_cached">Health dashboard · Cached · retrieved %1$s · data %2$s–%3$s</string>
@@ -722,6 +728,7 @@
     <string name="slash_web">Search the web for this message</string>
     <string name="slash_wikipedia">Search Wikipedia for this message</string>
     <string name="slash_health">Answer from your Health dashboard</string>
+    <string name="slash_news">Answer from recent news headlines</string>
     <string name="slash_remember">Save a note to memory</string>
     <string name="slash_recall">Show saved notes</string>
     <string name="slash_forget">Forget a note (history kept)</string>

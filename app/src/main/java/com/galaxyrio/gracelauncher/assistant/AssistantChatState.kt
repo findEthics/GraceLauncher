@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 
-enum class ChatSource { WEB, WIKIPEDIA, NONE, HEALTH, NOTES }
+enum class ChatSource { WEB, WIKIPEDIA, NONE, HEALTH, NOTES, NEWS }
 
 internal data class ChatTurn(
     val id: Long, val request: String, val action: Boolean,
@@ -17,6 +17,8 @@ internal data class ChatTurn(
     val sourceNumbers: List<Int>? = null,
     /** App-rendered freshness card of a Health turn (RAM only). */
     val healthCard: HealthCard? = null,
+    /** App-rendered freshness line of a News turn (RAM only). */
+    val newsStatus: NewsStatus? = null,
     /** App-rendered memory card (RAM only; never part of model context). */
     val memoryCard: com.galaxyrio.gracelauncher.assistant.memory.MemoryCard? = null,
     /** Ask Grace turn: [request] is only the label/question; the model sees [SharedTurn.prompt]. */
@@ -28,6 +30,8 @@ internal data class ChatTurn(
     val modelRequest get() = shared?.prompt ?: request
     fun number(index: Int) = sourceNumbers?.getOrNull(index) ?: (index + 1)
     val webSearch get() = source == ChatSource.WEB
+    /** Web-style rich source cards: Web, and News (whose Tavily fallback cards are Web results). */
+    val richSources get() = source == ChatSource.WEB || source == ChatSource.NEWS
     val showWikipediaSummaryAttribution get() = source == ChatSource.WIKIPEDIA && sources.isNotEmpty() &&
         complete && response.isNotBlank() && wikipediaSummaryGenerated
 }
@@ -47,7 +51,16 @@ class AssistantChatState {
         set(value) { input = TextFieldValue(value, TextRange(value.length)) }
     internal var turns by mutableStateOf<List<ChatTurn>>(emptyList()); private set
     var contextDropped by mutableStateOf(false); private set
-    var source by mutableStateOf(ChatSource.NONE)
+    private var selectedSource by mutableStateOf(ChatSource.NONE)
+    /** Called when News becomes the selected source (chip, `/news`, popup) so the archive can refresh while the user types. */
+    internal var onNewsSelected: (() -> Unit)? = null
+    var source: ChatSource
+        get() = selectedSource
+        set(value) {
+            val changed = value != selectedSource
+            selectedSource = value
+            if (changed && value == ChatSource.NEWS) onNewsSelected?.invoke()
+        }
     /** One-shot memory action mode (separate from [source]); applies to the next submit only. */
     internal var memoryChip by mutableStateOf<com.galaxyrio.gracelauncher.assistant.memory.MemoryChip?>(null)
     /** The + tools menu; hoisted so the Activity-level Ctrl+O fallback can toggle it (RAM only). */
@@ -95,6 +108,9 @@ class AssistantChatState {
         wikipediaSummaryGenerated: Boolean = false) {
         turns = turns.map { if (it.id == id && !it.complete) it.copy(response = response, complete = complete,
             inContext = inContext, wikipediaSummaryGenerated = wikipediaSummaryGenerated) else it }
+    }
+    internal fun newsStatus(id: Long, status: NewsStatus) {
+        turns = turns.map { if (it.id == id && !it.complete) it.copy(newsStatus = status) else it }
     }
     internal fun healthCard(id: Long, card: HealthCard) {
         turns = turns.map { if (it.id == id && !it.complete) it.copy(healthCard = card) else it }

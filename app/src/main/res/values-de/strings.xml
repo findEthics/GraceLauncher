@@ -468,6 +468,13 @@
     <string name="slash_web">Web durchsuchen für diese Nachricht</string>
     <string name="slash_wikipedia">Wikipedia durchsuchen für diese Nachricht</string>
     <string name="slash_health">Aus dem Health-Dashboard antworten</string>
+    <string name="slash_news">Aus aktuellen Nachrichten antworten</string>
+    <string name="assistant_news">Nachrichten</string>
+    <string name="assistant_remove_news">Nachrichten entfernen</string>
+    <string name="assistant_news_fresh">Nachrichten · aktualisiert %1$s</string>
+    <string name="assistant_news_cached">Nachrichten · gespeichert %1$s (offline)</string>
+    <string name="assistant_news_fallback">Nachrichten · Websuche</string>
+    <string name="assistant_news_unavailable">Gerade keine Nachrichten verfügbar: Feeds und Websuche sind nicht erreichbar. Versuche es online noch einmal.</string>
     <string name="slash_remember">Notiz im Gedächtnis speichern</string>
     <string name="slash_recall">Gespeicherte Notizen anzeigen</string>
     <string name="slash_forget">Notiz vergessen (Verlauf bleibt)</string>

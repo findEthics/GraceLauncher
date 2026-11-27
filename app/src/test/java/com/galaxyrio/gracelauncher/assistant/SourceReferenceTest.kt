@@ -67,4 +67,14 @@ class SourceReferenceTest {
         assertNull(refs("[]"))
         assertNull(refs("[abc]"))
     }
+
+    @Test fun sourceFollowUpResolvesAgainstNewsCards() {
+        val cards = listOf(WebSource("One", "https://n.example/1", "a", "2026-11-27T09:00:00Z", ChatSource.NEWS),
+            WebSource("Two", "https://n.example/2", "b", null, ChatSource.NEWS))
+        val turns = listOf(ChatTurn(1, "news?", false, "[1] [2]", complete = true, inContext = true, source = ChatSource.NEWS, sources = cards))
+        val resolved = SourceFollowUp.resolve("source 2", turns) as SourceFollowUp.Resolved
+        assertEquals(ChatSource.NEWS, resolved.type); assertEquals(listOf(cards[1]), resolved.sources); assertEquals(listOf(2), resolved.numbers)
+        assertTrue(SourceFollowUp.evidence(resolved.sources, resolved.numbers, 400).contains("[2] Headline: Two"))
+        assertTrue(SourceFollowUp.resolve("source 3", turns) is SourceFollowUp.Missing)
+    }
 }
