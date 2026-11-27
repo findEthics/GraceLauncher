@@ -11,7 +11,7 @@ Tokens/anon keys/project refs: never write them into files or logs.
 5. Hash compat (already verified read-only): `token_hash` = lowercase hex SHA-256 of the trimmed full token incl. `hc_`.
 
 ## 2. Apply (single transaction per file, in order)
-`001_schema.sql` → `002_auth.sql` → `003_functions.sql`  (`psql -v ON_ERROR_STOP=1 -1 -f <file>`)
+`001_schema.sql` → `002_auth.sql` → `003_functions.sql` → `004_purge_hardening.sql`  (`psql -v ON_ERROR_STOP=1 -1 -f <file>`)
 
 ## 3. Expose schema
 Dashboard → Settings → API → Exposed schemas: **add** `grace_memory`, keep the existing ones. Clients send `Content-Profile`/`Accept-Profile: grace_memory`, `apikey: <anon>`, `x-grace-token: <hc_…>`.

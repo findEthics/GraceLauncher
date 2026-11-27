@@ -115,6 +115,8 @@ class ModelFiles(context: Context) {
                 remove(hashPartial)
                 // Keep a partial file from an interrupted attempt so the download can resume.
                 if (partial.length() > model.bytes) remove(partial)
+                // Process died after the last byte but before publish: a Range request would get HTTP 416 and delete it all.
+                if (publishCompletePartial(partial, target, sidecar(model), hashPartial, model.bytes, model.sha256)) return@withLock
                 if (storage.usableSpace < model.bytes - partial.length() + 64L * 1024 * 1024) {
                     throw SafeDownloadException("Not enough storage for model and 64 MiB reserve")
                 }
@@ -265,6 +267,25 @@ class ModelFiles(context: Context) {
 private class SafeDownloadException(m: String) : IOException(m)
 
 private class ModelAccessException : IOException("Download requires a valid Hugging Face token and acceptance of the model license")
+
+/** Full-size [partial] with the right digest is published (file, then sidecar) without network; any other full-size partial is deleted. */
+internal fun publishCompletePartial(partial: File, target: File, sidecar: File, hashPartial: File, bytes: Long, sha256: String): Boolean {
+    if (!partial.isFile || partial.length() != bytes) return false
+    val digest = MessageDigest.getInstance("SHA-256")
+    partial.inputStream().use { input ->
+        val buf = ByteArray(64 * 1024)
+        while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+    }
+    if (digestHex(digest.digest()) != sha256) { partial.delete(); return false }
+    if (sidecar.exists() && !sidecar.delete()) throw IOException("Cannot remove model file")
+    Files.move(partial.toPath(), target.toPath(), ATOMIC_MOVE)
+    FileOutputStream(hashPartial).use { output ->
+        output.write(sha256.toByteArray(Charsets.US_ASCII))
+        output.fd.sync()
+    }
+    Files.move(hashPartial.toPath(), sidecar.toPath(), ATOMIC_MOVE)
+    return true
+}
 
 internal fun validatedRedirect(source: URL, location: String): URL {
     val target = URL(source, location)

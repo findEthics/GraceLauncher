@@ -21,6 +21,29 @@ class ModelFilesTest {
         assertThrows(java.io.IOException::class.java) { verifyModelIntegrity(3, hash.uppercase(), 3, hash) }
     }
 
+    private fun tmp() = java.nio.file.Files.createTempDirectory("models").toFile()
+    private val abcHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+    @Test
+    fun fullSizePartialWithMatchingDigestIsPublishedWithoutNetwork() {
+        val d = tmp()
+        val part = java.io.File(d, "m.part").apply { writeText("abc") }
+        val target = java.io.File(d, "m"); val side = java.io.File(d, "m.sha256")
+        assertTrue(publishCompletePartial(part, target, side, java.io.File(d, "m.sha256.part"), 3, abcHash))
+        assertEquals("abc", target.readText()); assertEquals(abcHash, side.readText()); assertFalse(part.exists())
+    }
+
+    @Test
+    fun fullSizePartialWithWrongDigestIsDeletedAndShortPartialIsKept() {
+        val d = tmp()
+        val part = java.io.File(d, "m.part").apply { writeText("abd") }
+        assertFalse(publishCompletePartial(part, java.io.File(d, "m"), java.io.File(d, "m.sha256"), java.io.File(d, "h"), 3, abcHash))
+        assertFalse(part.exists()); assertFalse(java.io.File(d, "m").exists())
+        val short = java.io.File(d, "s.part").apply { writeText("ab") }
+        assertFalse(publishCompletePartial(short, java.io.File(d, "s"), java.io.File(d, "s.sha256"), java.io.File(d, "h"), 3, abcHash))
+        assertTrue(short.exists())
+    }
+
     @Test
     fun credentialsNeverFollowCrossHostRedirects() {
         val source = URL("https://huggingface.co/model")

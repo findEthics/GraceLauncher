@@ -111,11 +111,33 @@ def test_remember_rejects_id_tombstoned_by_other_user(w):
     assert [t[1] for t in tomb(w, x["id"])] == [w.a]
 
 
-def test_remember_allows_own_tombstoned_id(w):
+def test_remember_rejects_own_tombstoned_id(w):
+    # A replayed old remember must never resurrect purged content (004).
     x = w.entry()
     w.rpc("memory_remember", x, None)
     w.rpc("memory_purge", x["id"], "PURGE")
-    assert w.rpc("memory_remember", x, None)["conflict"] is False
+    with pytest.raises(psycopg.errors.RaiseException, match="bad_entry"):
+        w.rpc("memory_remember", x, None)
+    assert w.rows("select count(*) from grace_memory.memory_entries") == [(0,)]
+
+
+def test_remember_retry_returns_stored_conflict(w):
+    # Lost response: replacing an invalidated target conflicts; the retry of the same id must say so again (004).
+    a = w.entry()
+    w.rpc("memory_remember", a, None)
+    w.rpc("memory_forget", a["id"])
+    b = w.entry(body="Hamburg")
+    first = w.rpc("memory_remember", b, a["id"])
+    assert first == {"conflict": True, "head_id": None, "id": b["id"]}
+    assert w.rpc("memory_remember", b, a["id"]) == first
+    assert w.rpc("memory_remember", b, None) == first  # same owned id: stored result wins
+
+
+def test_remember_retry_without_stored_conflict_stays_false(w):
+    # Rows created before 004 (NULL stored result) and plain saves keep the old idempotent answer.
+    a = w.entry()
+    w.rpc("memory_remember", a, None)
+    assert w.rpc("memory_remember", a, None) == {"conflict": False, "id": a["id"]}
 
 
 def test_purge_never_modifies_other_users_tombstone(w):

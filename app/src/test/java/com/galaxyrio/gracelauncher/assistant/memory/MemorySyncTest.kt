@@ -78,6 +78,10 @@ internal class FakeStore : MemoryLocalStore {
     override fun enqueue(op: OutboxOp) { if (ops.none { it.key == op.key }) ops += op }
     override fun removeOp(key: String) { ops.removeAll { it.key == key } }
     override fun bumpAttempts(key: String) { ops.replaceAll { if (it.key == key) it.copy(attempts = it.attempts + 1) else it } }
+    override fun atomically(block: () -> Unit) {
+        val e = LinkedHashMap(entries); val o = ops.toList()
+        try { block() } catch (t: Throwable) { entries.clear(); entries.putAll(e); ops.clear(); ops.addAll(o); throw t }
+    }
     override fun loadCursor() = cursor
     override fun saveCursor(value: Long) { cursor = value }
     override fun lastSyncAt() = syncedAt
@@ -92,6 +96,17 @@ class MemorySyncTest {
     private val sync = MemorySync(store, { if (token) rpc else null }, { clock })
 
     private fun save(e: MemoryEntry, supersede: String? = null) = sync.record(saveLocally(store.entries(), e, supersede))
+
+    @Test fun recordIsAllOrNothingWhenOutboxInsertFails() {
+        save(entry("a", "Milk"))
+        val failing = object : MemoryLocalStore by store {
+            override fun enqueue(op: OutboxOp) = throw IllegalStateException("process died")
+            override fun atomically(block: () -> Unit) = store.atomically(block)
+        }
+        val s = MemorySync(failing, { rpc }, { clock })
+        assertThrows(IllegalStateException::class.java) { s.record(purgeLocally(store.entries(), "a")!!) }
+        assertTrue("purge must roll back with the failed enqueue", "a" in store.entries)
+    }
 
     @Test fun requeueEnqueuesOnlyUnconfirmedRowsWithoutOps() = runBlocking {
         store.upsert(listOf(entry("orphan", "A", seq = 0), entry("synced", "B", seq = 7), entry("queued", "C", seq = 0)))
@@ -259,6 +274,21 @@ class MemorySyncTest {
         s.record(saveLocally(emptyList(), entry("bad", "x"), null)); s.record(saveLocally(emptyList(), entry("ok", "y"), null))
         assertEquals(SyncOutcome.Synced, s.sync())
         assertTrue(store.ops.isEmpty()); assertTrue("ok" in rpc.rows)
+    }
+
+    @Test fun replayedRememberOfPurgedIdIsRejectedDroppedAndNotResurrected() = runBlocking {
+        save(entry("x", "Milk")); sync.sync()
+        rpc.purge("x", "PURGE"); sync.sync() // another device purged it
+        assertFalse("x" in store.entries)
+        // stale outbox replay (004 server: any tombstoned id -> bad_entry)
+        val strict = object : MemoryRpc by rpc {
+            override suspend fun remember(entry: MemoryEntry, supersedeId: String?): RememberResult =
+                if (rpc.purged.any { it.first == entry.id }) throw MemoryRpcRejected("bad_entry") else rpc.remember(entry, supersedeId)
+        }
+        val s = MemorySync(store, { strict }, { clock })
+        store.enqueue(OutboxOp(OutboxKind.REMEMBER, entry = entry("x", "Milk")))
+        assertEquals(SyncOutcome.Synced, s.sync())
+        assertTrue(store.ops.isEmpty()); assertFalse("x" in store.entries); assertFalse("x" in rpc.rows)
     }
 
     @Test fun pulledRowDoesNotOverwriteNewerLocalOnlyServerConflictFlagWhileActive() = runBlocking {
