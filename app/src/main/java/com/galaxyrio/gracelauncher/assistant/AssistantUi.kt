@@ -130,6 +130,10 @@ private fun SlashCommand.source(): ChatSource? = when (this) {
 private fun SlashCommand.description() = when (this) {
     SlashCommand.WEB -> R.string.slash_web
     SlashCommand.NEWS -> R.string.slash_news
+    SlashCommand.WORLD_NEWS -> R.string.slash_world_news
+    SlashCommand.USA_NEWS -> R.string.slash_usa_news
+    SlashCommand.EU_NEWS -> R.string.slash_eu_news
+    SlashCommand.INDIA_NEWS -> R.string.slash_india_news
     SlashCommand.WIKIPEDIA -> R.string.slash_wikipedia
     SlashCommand.HEALTH -> R.string.slash_health
     SlashCommand.NOTES -> R.string.slash_notes
@@ -142,8 +146,15 @@ private fun SlashCommand.description() = when (this) {
     SlashCommand.HISTORY -> R.string.slash_history
 }
 
-/** A source/memory row becomes the same chip the + menu sets (one-shot memory chips replace each other); /history just types its prefix. */
-private fun applySlash(chat: AssistantChatState, command: SlashCommand) {
+/**
+ * A source/memory row becomes the same chip the + menu sets (one-shot memory chips replace each other); /history just types its prefix.
+ * A regional News row instead submits its bare command through [onSend] (the controller's one guarded path); never while [busy].
+ */
+private fun applySlash(chat: AssistantChatState, command: SlashCommand, busy: Boolean, onSend: () -> Unit) {
+    if (command.regionalSource != null) {
+        if (!busy) { chat.draft = "/${command.token}"; onSend() }
+        return
+    }
     val source = command.source()
     val chip = command.chip()
     when {
@@ -153,7 +164,15 @@ private fun applySlash(chat: AssistantChatState, command: SlashCommand) {
     }
 }
 
+internal fun regionNewsLabel(source: ChatSource) = when (source) {
+    ChatSource.NEWS_WORLD -> R.string.assistant_news_world
+    ChatSource.NEWS_USA -> R.string.assistant_news_usa
+    ChatSource.NEWS_EU -> R.string.assistant_news_eu
+    else -> R.string.assistant_news_india
+}
+
 private fun sourceLabel(source: ChatSource) = when (source) {
+    ChatSource.NEWS_WORLD, ChatSource.NEWS_USA, ChatSource.NEWS_EU, ChatSource.NEWS_INDIA -> regionNewsLabel(source)
     ChatSource.WIKIPEDIA -> R.string.assistant_wikipedia
     ChatSource.HEALTH -> R.string.assistant_health
     ChatSource.NOTES -> R.string.assistant_notes
@@ -194,6 +213,7 @@ internal fun AssistantChatWindow(
     val messageDescription = stringResource(R.string.assistant_message)
     val removeWebDescription = stringResource(R.string.assistant_remove_web_search)
     val removeNewsDescription = stringResource(R.string.assistant_remove_news)
+    val removeRegionDescription = stringResource(R.string.assistant_remove_news_region, stringResource(sourceLabel(chat.source)))
     val removeWikipediaDescription = stringResource(R.string.assistant_remove_wikipedia)
     val removeHealthDescription = stringResource(R.string.assistant_remove_health)
     val removeNotesDescription = stringResource(R.string.assistant_remove_notes)
@@ -227,7 +247,7 @@ internal fun AssistantChatWindow(
         }
     }
     // Every Enter path (raw key, IME Send, IME-committed newline, Activity fallback) applies the highlighted row first, like the magic panels.
-    val enter = { if (slashRows.isNotEmpty()) applySlash(chat, slashRows[slashSelected]) else send() }
+    val enter = { if (slashRows.isNotEmpty()) applySlash(chat, slashRows[slashSelected], busy, onSend) else send() }
     SideEffect { chat.onEnter = enter }
     DisposableEffect(chat) { onDispose { chat.onEnter = null } }
     Surface(Modifier.fillMaxSize().testTag("assistant_chat_window")) {
@@ -264,7 +284,7 @@ internal fun AssistantChatWindow(
                                 if (turn.webSearch) Text(stringResource(R.string.assistant_web_search), style = MaterialTheme.typography.labelSmall)
                                 if (turn.source == ChatSource.WIKIPEDIA) Text(stringResource(R.string.assistant_wikipedia), style = MaterialTheme.typography.labelSmall)
                                 if (turn.source == ChatSource.HEALTH) Text(stringResource(R.string.assistant_health), style = MaterialTheme.typography.labelSmall)
-                                if (turn.source == ChatSource.NEWS) Text(stringResource(R.string.assistant_news), style = MaterialTheme.typography.labelSmall)
+                                if (turn.source.isNews) Text(stringResource(sourceLabel(turn.source)), style = MaterialTheme.typography.labelSmall)
                                 if (turn.searchWarning.isNotBlank()) Text(turn.searchWarning,
                                     Modifier.testTag("assistant_search_warning:${turn.id}"), color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall)
@@ -327,8 +347,10 @@ internal fun AssistantChatWindow(
                     if (chat.source != ChatSource.NONE) InputChip(selected = true,
                         onClick = { chat.source = ChatSource.NONE },
                         label = { Text(stringResource(sourceLabel(chat.source))) }, trailingIcon = { Text("×") },
-                        modifier = Modifier.testTag(when (chat.source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; ChatSource.NOTES -> "assistant_notes_chip"; ChatSource.NEWS -> "assistant_news_chip"; else -> "assistant_web_chip" })
-                            .semantics { contentDescription = when (chat.source) { ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; ChatSource.NOTES -> removeNotesDescription; ChatSource.NEWS -> removeNewsDescription; else -> removeWebDescription } })
+                        modifier = Modifier.testTag(when (chat.source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; ChatSource.NOTES -> "assistant_notes_chip"; ChatSource.NEWS, ChatSource.NEWS_WORLD, ChatSource.NEWS_USA, ChatSource.NEWS_EU, ChatSource.NEWS_INDIA -> "assistant_news_chip"; else -> "assistant_web_chip" })
+                            .semantics { contentDescription = when (chat.source) { ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; ChatSource.NOTES -> removeNotesDescription; ChatSource.NEWS -> removeNewsDescription
+                            ChatSource.NEWS_WORLD, ChatSource.NEWS_USA, ChatSource.NEWS_EU, ChatSource.NEWS_INDIA -> removeRegionDescription
+                            else -> removeWebDescription } })
                 }
                 if (slashRows.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = SlashListMaxHeight).padding(vertical = 4.dp)
                     .testTag("assistant_slash_popup").semantics { contentDescription = slashDescription },
@@ -337,7 +359,7 @@ internal fun AssistantChatWindow(
                         val description = stringResource(command.description())
                         Surface(shape = SelectionHighlight.Shape, modifier = Modifier.fillMaxWidth().semantics { selected = index == slashSelected },
                             color = if (index == slashSelected) selectionHighlightColor() else MaterialTheme.colorScheme.surfaceContainer) {
-                            TextButton(onClick = { applySlash(chat, command) },
+                            TextButton(onClick = { applySlash(chat, command, busy, onSend) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).focusProperties { canFocus = false }
                                     .testTag("assistant_slash_row_${command.token}")
                                     .semantics { contentDescription = "/${command.token}, $description" }) {
@@ -841,7 +863,7 @@ private fun WebSourceCard(turnId: Long, index: Int, number: Int, source: WebSour
 }
 
 @Composable
-fun AssistantSettings(modifier: Modifier = Modifier) {
+fun AssistantSettings(modifier: Modifier = Modifier, onNewsCategory: () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val assistant = remember(context) { AssistantController(context, scope) }
@@ -879,6 +901,14 @@ fun AssistantSettings(modifier: Modifier = Modifier) {
             if (assistant.canCancel) TextButton(onClick = assistant::cancel) { Text(stringResource(R.string.assistant_cancel)) }
         }
         Text(assistant.status, Modifier.testTag("assistant_download_status"))
+        HorizontalDivider()
+        val newsCount = rememberNewsActiveCount()
+        TextButton(onClick = onNewsCategory, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("assistant_news_category")) {
+            Column(Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.news_category_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.news_category_summary, newsCount), style = MaterialTheme.typography.bodySmall)
+            }
+        }
         HorizontalDivider()
         HealthSettings()
         HorizontalDivider()

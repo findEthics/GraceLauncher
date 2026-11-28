@@ -453,10 +453,10 @@ class AssistantUiTest {
         compose.onNodeWithTag("assistant_status").assertTextEquals("Download Gemma 4 in Advanced settings")
     }
 
-    private fun slashChat(health: Boolean = false, onSend: () -> Unit = {}): AssistantChatState {
+    private fun slashChat(health: Boolean = false, onSend: () -> Unit = {}, busy: Boolean = false): AssistantChatState {
         val chat = AssistantChatState()
         compose.setContent { MaterialTheme {
-            AssistantChatWindow(chat, false, true, "", onSend = onSend, onStop = {}, onClose = {}, healthAvailable = health)
+            AssistantChatWindow(chat, busy, true, "", onSend = onSend, onStop = {}, onClose = {}, healthAvailable = health)
         } }
         return chat
     }
@@ -481,10 +481,17 @@ class AssistantUiTest {
         compose.onNodeWithTag("assistant_slash_popup").assertDoesNotExist()
     }
 
+    // Filtered so the check covers availability, not the row's position in the five-row viewport.
     @Test fun slashPopupShowsHealthRowOnlyWithToken() {
         slashChat(health = true)
-        compose.onNodeWithTag("assistant_chat_input").performTextInput("/")
+        compose.onNodeWithTag("assistant_chat_input").performTextInput("/he")
         compose.onNodeWithTag("assistant_slash_row_health").assertExists()
+    }
+
+    @Test fun slashPopupOmitsHealthRowWithoutToken() {
+        slashChat(health = false)
+        compose.onNodeWithTag("assistant_chat_input").performTextInput("/he")
+        compose.onNodeWithTag("assistant_slash_row_health").assertDoesNotExist()
     }
 
     @Test fun slashEnterAppliesFirstRowAndDownEnterTheSecond() {
@@ -494,9 +501,40 @@ class AssistantUiTest {
         input.performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertEquals(ChatSource.WEB, chat.source); assertEquals("", chat.draft) }
         input.performTextInput("/w")
-        input.performKeyInput { pressKey(Key.DirectionDown); pressKey(Key.Enter) }
+        input.performKeyInput { pressKey(Key.DirectionDown); pressKey(Key.DirectionDown); pressKey(Key.Enter) } // WEB, World News, Wikipedia
         compose.runOnIdle { assertEquals(ChatSource.WIKIPEDIA, chat.source); assertEquals("", chat.draft) }
         compose.onNodeWithTag("assistant_wikipedia_chip").assertIsSelected()
+    }
+
+    @Test fun regionalNewsRowSubmitsItsBareCommandOnceOnTapAndOnEnter() {
+        val sent = mutableListOf<String>()
+        lateinit var chat: AssistantChatState
+        chat = slashChat(onSend = { sent += chat.draft; chat.draft = "" })
+        val input = compose.onNodeWithTag("assistant_chat_input")
+        input.performTextInput("/india")
+        compose.onNodeWithTag("assistant_slash_row_india-news").performClick()
+        compose.runOnIdle { assertEquals(listOf("/india-news"), sent) }
+        input.performTextInput("/eu")
+        input.performKeyInput { pressKey(Key.Enter) }
+        compose.runOnIdle { assertEquals(listOf("/india-news", "/eu-news"), sent) }
+        input.performTextInput("/news")
+        input.performKeyInput { pressKey(Key.Enter) } // plain News only selects the chip
+        compose.runOnIdle { assertEquals(2, sent.size); assertEquals(ChatSource.NEWS, chat.source) }
+    }
+
+    @Test fun regionalNewsRowDoesNothingWhileBusy() {
+        val sent = mutableListOf<String>()
+        val chat = slashChat(onSend = { sent += "x" }, busy = true)
+        compose.onNodeWithTag("assistant_chat_input").performTextInput("/usa")
+        compose.onNodeWithTag("assistant_slash_row_usa-news").performClick()
+        compose.runOnIdle { assertTrue(sent.isEmpty()); assertEquals(ChatSource.NONE, chat.source) }
+    }
+
+    @Test fun regionalNewsChipShowsLocalizedLabelAndRemovesWithTap() {
+        val chat = slashChat()
+        compose.runOnIdle { chat.source = ChatSource.NEWS_INDIA }
+        compose.onNodeWithTag("assistant_news_chip").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(ChatSource.NONE, chat.source) }
     }
 
     @Test fun slashMemoryRowSelectsOneShotChipAndTapAppliesRow() {

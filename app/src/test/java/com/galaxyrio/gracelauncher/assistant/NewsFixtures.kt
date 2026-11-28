@@ -6,8 +6,8 @@ import java.time.format.DateTimeFormatter
 
 internal object NewsFixtures {
     const val T0 = 1_800_000_000_000L
-    val feedA = NewsFeed("a", "general", "Pub A", "https://a.example/rss")
-    val feedB = NewsFeed("b", "tech", "Pub B", "https://b.example/rss")
+    val feedA = NewsFeed("a", "Pub A", "https://a.example/rss", NewsRegion.UK, setOf(NewsTopic.TOP))
+    val feedB = NewsFeed("b", "Pub B", "https://b.example/rss", NewsRegion.USA, setOf(NewsTopic.TECH))
 
     /** items = (title, description, minutes ago at [now]). */
     fun rss(now: Long, vararg items: Triple<String, String, Int>, tag: String = "x") = items.mapIndexed { i, (t, d, ago) ->

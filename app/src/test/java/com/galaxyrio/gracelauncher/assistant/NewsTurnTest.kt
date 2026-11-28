@@ -27,7 +27,7 @@ class NewsTurnTest {
         val fetches = mutableListOf<String>(); val queries = mutableListOf<String>()
         val systems = mutableListOf<String>(); val inputs = mutableListOf<String>()
         val shown = mutableListOf<List<WebSource>>(); val statuses = mutableListOf<NewsStatus>(); val empties = mutableListOf<String>()
-        val repo = NewsRepository(store, listOf(feedA, feedB), { f -> fetches += f.url; fetch(f) }, { now }, scope, deadlineMs)
+        val repo = NewsRepository(store, { listOf(feedA, feedB) }, { f -> fetches += f.url; fetch(f) }, { now }, scope, deadlineMs)
         suspend fun ask(q: String, memory: String = ""): Boolean = NewsTurn(repo, { queries += it; tavily(it) }, { now }, ZoneId.of("UTC"), "NO NEWS")
             .run(q, 2_000, { s, st -> shown += s; statuses += st }, { sys, input -> systems += sys + memory; inputs += input }, { empties += it })
     }
@@ -114,5 +114,114 @@ class NewsTurnTest {
         assertTrue(estimateTokens(e.text) <= 250); assertTrue(e.sources.size in 1 until 8)
         assertEquals(e.sources.size, Regex("(?m)^\\[\\d+] Headline:").findAll(e.text).count())
         assertTrue(Regex("\\[\\d+] Headline: .{1,96}").containsMatchIn(e.text))
+    }
+
+    @Test fun unselectedRegionTriggersOneOffFetchOfAtMost4CatalogFeedsWithoutChangingSettings() = runBlocking {
+        val jp = (1..6).map { NewsFeed("jp$it", "JP$it", "https://jp$it.example/rss", NewsRegion.JAPAN, setOf(NewsTopic.TOP), it <= 5) }
+        val fetched = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val repo = NewsRepository(NewsFixtures.MemoryStore(), { listOf(feedA, feedB) },
+            { f -> fetched += f.id; NewsFixtures.rss(T0, Triple("Tokyo budget approved", "Japan cabinet", 5), Triple("Osaka rail opens", "Japan", 8), tag = f.id) }, { T0 }, scope)
+        val shown = mutableListOf<List<WebSource>>()
+        val turn = NewsTurn(repo, { emptyList() }, { T0 }, ZoneId.of("UTC"), "NO NEWS") { region, topic -> oneOffFeeds(region, topic, jp) }
+        assertTrue(turn.run("japan news", 2_000, { s, _ -> shown += s }, { _, _ -> }, { }))
+        assertEquals(listOf("a", "b"), fetched.filter { !it.startsWith("jp") }.sorted())
+        val oneOff = fetched.filter { it.startsWith("jp") }
+        assertEquals(4, oneOff.size); assertTrue(oneOff.all { it != "jp6" }) // max 4, defaultOn preferred
+        assertTrue(shown.single().any { it.title.contains("Tokyo") })
+        assertEquals(listOf("a", "b"), repo.activeFeedList().map { it.id }) // settings untouched
+    }
+
+    @Test fun oneOffFailureFallsBackToTavily() = runBlocking {
+        val jp = listOf(NewsFeed("jp1", "JP", "https://jp1.example/rss", NewsRegion.JAPAN, setOf(NewsTopic.TOP), true))
+        val repo = NewsRepository(NewsFixtures.MemoryStore(), { listOf(feedA, feedB) }, { f -> if (f.id.startsWith("jp")) throw IOException("x") else NewsFixtures.rss(T0, Triple("Other story", "d", 5), tag = f.id) }, { T0 }, scope)
+        val statuses = mutableListOf<NewsStatus>(); val queries = mutableListOf<String>()
+        val turn = NewsTurn(repo, { queries += it; listOf(WebSource("Web result", "https://w.example/1", "Web excerpt", "2026-11-27"), WebSource("Web two", "https://w.example/2", "Excerpt two")) },
+            { T0 }, ZoneId.of("UTC"), "NO NEWS") { region, topic -> oneOffFeeds(region, topic, jp) }
+        turn.run("japan economy", 2_000, { _, st -> statuses += st }, { _, _ -> }, { })
+        assertEquals(NewsStatus.WebFallback, statuses.single()); assertEquals(1, queries.size)
+    }
+
+    // ---- regional (pinned) turns ----
+    private fun nf(id: String, region: NewsRegion?, vararg topics: NewsTopic) = NewsFeed(id, "Pub $id", "https://$id.example/rss", region, topics.toSet())
+    private fun item(feed: String, title: String, ageMin: Int = 10, desc: String = "") =
+        NewsItem(feed, "Pub $feed", title, "https://n.example/$feed/${title.hashCode()}", desc, T0 - ageMin * 60_000L, T0)
+
+    private inner class Regional(items: List<NewsItem>, var active: List<NewsFeed>, ageMs: Long = 0) {
+        val store = NewsFixtures.MemoryStore(NewsArchive(items, T0 - ageMs, null))
+        val fetches = mutableListOf<String>(); val queries = mutableListOf<String>(); val oneOffs = mutableListOf<NewsRegion>()
+        val repo = NewsRepository(store, { active }, { f -> fetches += f.id; "<rss><channel></channel></rss>" }, { T0 }, scope)
+        val shown = mutableListOf<List<WebSource>>(); val inputs = mutableListOf<String>(); val empties = mutableListOf<String>(); val statuses = mutableListOf<NewsStatus>()
+        suspend fun ask(q: String, region: NewsRegion?) = NewsTurn(repo, { queries += it; listOf(WebSource("Web", "https://w.example/1", "x", "2026-11-27"), WebSource("Web2", "https://w.example/2", "y")) },
+            { T0 }, ZoneId.of("UTC"), "NO NEWS", oneOff = { r, _ -> oneOffs += r; emptyList() })
+            .run(q, 2_000, { s, st -> shown += s; statuses += st }, { _, i -> inputs += i }, { empties += it }, region)
+        val titles get() = shown.flatten().map { it.title }
+    }
+    private val usaTop = nf("usa-top", NewsRegion.USA, NewsTopic.TOP); private val usaTech = nf("usa-tech", NewsRegion.USA, NewsTopic.TECH)
+    private val euTop = nf("eu-top", NewsRegion.EU, NewsTopic.TOP); private val wTop = nf("w-top", NewsRegion.WORLD, NewsTopic.TOP)
+    private val wTech = nf("w-tech", NewsRegion.WORLD, NewsTopic.TECH); private val custom = nf("custom", null)
+    private val allActive = listOf(usaTop, usaTech, euTop, wTop, wTech, custom)
+    private fun archive() = listOf(item("usa-top", "US budget vote"), item("usa-tech", "US chip rules", 20), item("eu-top", "EU summit opens"),
+        item("w-top", "World leaders meet"), item("w-tech", "Global AI pact", 30), item("custom", "Custom blog post"), item("off-usa", "Disabled USA feed story", 5), item("oneoff-in", "Old one-off India story", 5))
+
+    @Test fun regionalHeadlinesUseOnlyEnabledFeedsWithTheExactRegionTag() = runBlocking {
+        val r = Regional(archive(), allActive)
+        assertTrue(r.ask("Latest news today", NewsRegion.USA))
+        assertEquals(setOf("US budget vote", "US chip rules"), r.titles.toSet())
+        assertTrue(r.shown.single().all { it.provider == ChatSource.NEWS })
+        assertTrue(r.queries.isEmpty() && r.oneOffs.isEmpty() && r.fetches.isEmpty()); assertEquals(NewsStatus.Fresh(T0), r.statuses.single())
+    }
+
+    @Test fun worldRegionMeansWorldTaggedFeedsAcrossTopicsNotTheWorldTopic() = runBlocking {
+        val r = Regional(archive(), allActive)
+        assertTrue(r.ask("Latest news today", NewsRegion.WORLD))
+        assertEquals(setOf("World leaders meet", "Global AI pact"), r.titles.toSet()) // TOP and TECH feeds, no forced WORLD topic
+    }
+
+    @Test fun pinnedRegionBeatsRegionNamedInTheQuestionAndNeverLoosensEligibility() = runBlocking {
+        val r = Regional(archive(), allActive)
+        assertTrue(r.ask("what about EU and Europe?", NewsRegion.USA))
+        assertTrue(r.titles.all { it.startsWith("US") }); assertTrue(r.queries.isEmpty())
+    }
+
+    @Test fun topicSuffixStaysInsideTheRegion() = runBlocking {
+        val r = Regional(archive(), allActive)
+        assertTrue(r.ask("tech", NewsRegion.USA))
+        assertEquals(listOf("US chip rules"), r.titles) // single genuine match is kept, no padding with other USA/other regions
+    }
+
+    @Test fun noRegionalMatchGivesFixedMessageWithoutInferenceOneOffOrTavily() = runBlocking {
+        val r = Regional(archive(), listOf(usaTop, euTop, custom))
+        assertFalse(r.ask("Latest news today", NewsRegion.INDIA))
+        assertEquals(listOf("NO NEWS"), r.empties); assertTrue(r.inputs.isEmpty() && r.shown.isEmpty())
+        assertTrue(r.queries.isEmpty()); assertTrue(r.oneOffs.isEmpty())
+    }
+
+    @Test fun keywordMissInsideRegionDoesNotFallBackToOtherRegionsOrTavily() = runBlocking {
+        val r = Regional(archive(), allActive)
+        assertFalse(r.ask("quantum", NewsRegion.EU)); assertEquals(listOf("NO NEWS"), r.empties)
+        assertTrue(r.queries.isEmpty() && r.inputs.isEmpty())
+    }
+
+    @Test fun regionalTopicPlusKeywordKeepsTopicFilterWithOneOrZeroInTopicHits() = runBlocking {
+        val off = item("usa-top", "Apple Apple stock falls on budget", 1)
+        val one = Regional(listOf(item("usa-tech", "Apple unveils chip", 20), off), allActive)
+        assertTrue(one.ask("tech Apple", NewsRegion.USA))
+        assertEquals(listOf("Apple unveils chip"), one.titles) // single in-topic hit as-is; no out-of-topic padding
+        val zero = Regional(listOf(item("usa-tech", "US chip rules", 20), off), allActive)
+        assertFalse(zero.ask("tech Apple", NewsRegion.USA)); assertEquals(listOf("NO NEWS"), zero.empties)
+        assertTrue(zero.inputs.isEmpty() && zero.queries.isEmpty())
+    }
+
+    @Test fun disablingTheRegionsFeedsAffectsTheNextTurnImmediately() = runBlocking {
+        val r = Regional(archive(), allActive)
+        assertTrue(r.ask("Latest news today", NewsRegion.USA))
+        r.active = listOf(euTop, wTop)
+        assertFalse(r.ask("Latest news today", NewsRegion.USA)); assertEquals(listOf("NO NEWS"), r.empties)
+    }
+
+    @Test fun plainNewsStillFallsBackAndUsesOneOffsForUnselectedRegion() = runBlocking {
+        val r = Regional(archive(), allActive)
+        assertTrue(r.ask("latest on Brexit negotiations", null)); assertEquals(1, r.queries.size)
+        assertTrue(r.ask("india news", null)); assertEquals(listOf(NewsRegion.INDIA), r.oneOffs)
     }
 }

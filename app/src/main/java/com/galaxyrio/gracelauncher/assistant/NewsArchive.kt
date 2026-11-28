@@ -11,7 +11,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Rolling 72 h headline archive (RAM value; persisted by a [NewsStore]). */
-internal data class NewsArchive(val items: List<NewsItem>, val lastRefreshMs: Long) {
+/** [feedIds]: the active feed ids at the last completed refresh (null = unknown, e.g. an older file). */
+internal data class NewsArchive(val items: List<NewsItem>, val lastRefreshMs: Long, val feedIds: Set<String>? = null) {
     /** Newer fetches overwrite; items older than 72 h are pruned; newest 3,000 kept. */
     fun merge(fresh: List<NewsItem>, nowMs: Long): NewsArchive {
         val byLink = LinkedHashMap<String, NewsItem>()
@@ -23,11 +24,11 @@ internal data class NewsArchive(val items: List<NewsItem>, val lastRefreshMs: Lo
             byLink[key] = if (old != null && item.publishedAtMs == item.fetchedAtMs) item.copy(publishedAtMs = old.publishedAtMs) else item
         }
         val kept = byLink.values.filter { it.publishedAtMs >= nowMs - MAX_AGE_MS }.sortedByDescending { it.publishedAtMs }.take(MAX_ITEMS)
-        return NewsArchive(kept, nowMs)
+        return NewsArchive(kept, nowMs, feedIds)
     }
 
-    fun toJson(): String = JSONObject().put("lastRefreshMs", lastRefreshMs).put("items", JSONArray().also { array ->
-        items.forEach { array.put(JSONObject().put("f", it.feedId).put("c", it.category).put("p", it.publisher).put("t", it.title)
+    fun toJson(): String = JSONObject().put("lastRefreshMs", lastRefreshMs).apply { feedIds?.let { put("ids", JSONArray(it.toList())) } }.put("items", JSONArray().also { array ->
+        items.forEach { array.put(JSONObject().put("f", it.feedId).put("p", it.publisher).put("t", it.title)
             .put("l", it.link).put("d", it.description).put("pa", it.publishedAtMs).put("fa", it.fetchedAtMs)) }
     }).toString()
 
@@ -41,9 +42,9 @@ internal data class NewsArchive(val items: List<NewsItem>, val lastRefreshMs: Lo
             val array = root.getJSONArray("items")
             NewsArchive((0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
-                NewsItem(o.getString("f"), o.getString("c"), o.getString("p"), o.getString("t"), o.getString("l"), o.getString("d"),
+                NewsItem(o.getString("f"), o.getString("p"), o.getString("t"), o.getString("l"), o.getString("d"),
                     o.getLong("pa"), o.getLong("fa"))
-            }, root.getLong("lastRefreshMs"))
+            }, root.getLong("lastRefreshMs"), root.optJSONArray("ids")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() })
         } catch (_: Exception) { EMPTY }
 
         private val LINK = Regex("^(https?)://([^/?#]+)([^?#]*)(?:\\?([^#]*))?(?:#.*)?$", RegexOption.IGNORE_CASE)

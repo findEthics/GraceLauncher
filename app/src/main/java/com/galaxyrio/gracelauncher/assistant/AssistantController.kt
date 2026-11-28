@@ -54,8 +54,9 @@ class AssistantController(private val context: Context, private val scope: Corou
     private var composerEverFocused = false
     private var shortcutKey: Int? = null
     private val healthVault by lazy { HealthVault.create(context) }
+    internal val newsSources by lazy { NewsSourcesStore(context.getSharedPreferences("news_sources", Context.MODE_PRIVATE)) }
     internal val newsRepository by lazy {
-        NewsRepository(FileNewsStore(File(context.noBackupFilesDir, "news/archive.json")), NewsFeeds.ALL, HttpNewsFetcher::fetch, System::currentTimeMillis, scope)
+        NewsRepository(FileNewsStore(File(context.noBackupFilesDir, "news/archive.json")), { newsSources.read().activeFeeds() }, HttpNewsFetcher::fetch, System::currentTimeMillis, scope)
     }
     private val memory by lazy { MemoryRuntime.get(context) }
     private val memoryConnectivity = MemoryConnectivity(context) { memory.syncSoon() }
@@ -246,6 +247,16 @@ class AssistantController(private val context: Context, private val scope: Corou
     fun submit() {
         if (!enabled || busy) return
         if (chat.draft.isBlank() && chat.memoryChip != MemoryChip.RECALL) return
+        // "/india-news [x]" etc.: pin that region's News source and ask immediately (bare = latest headlines). Parsed before every
+        // other text command, and the rest is only a News question (never a slash command or "source N").
+        parseRegionalNews(chat.draft)?.let { (source, rest) ->
+            if (chat.sharedBlock != null) { chat.source = source; chat.draft = rest; return } // shared text must never become a News query
+            if (!ready()) { status = "Download an assistant model in Advanced settings"; return }
+            chat.source = source
+            chat.draft = rest.ifBlank { context.getString(R.string.assistant_news_latest_request) }
+            run(chat.draft, chat.draft, null, newsQuestion = true)
+            return
+        }
         // "/web x", "/wikipedia x", "/wiki x", "/health x": select that source for the session and send only "x".
         parseSourcePrefix(chat.draft, healthAvailable, notesAvailable)?.let { (source, rest) ->
             chat.source = source
@@ -264,14 +275,14 @@ class AssistantController(private val context: Context, private val scope: Corou
     }
 
     /** [input] is what the model receives; [request] is the transcript label (the same text unless [shared]). */
-    private fun run(input: String, request: String, shared: SharedTurn?) {
+    private fun run(input: String, request: String, shared: SharedTurn?, newsQuestion: Boolean = false) {
         val source = if (shared == null) notesTurnSource(chat.source, notesAvailable, input, chat.turns.lastOrNull()?.request)
-            else chat.source.takeIf { it != ChatSource.NEWS } ?: ChatSource.NONE // shared text must never become a News/Tavily query
+            else chat.source.takeIf { !it.isNews } ?: ChatSource.NONE // shared text must never become a News/Tavily query
         // "source N" is resolved here from RAM, never by Gemma: no search, no network, whatever the chip says.
-        val followUp = if (shared == null) SourceFollowUp.resolve(input, chat.turns) else null
+        val followUp = if (shared == null && !newsQuestion) SourceFollowUp.resolve(input, chat.turns) else null
         val health = source == ChatSource.HEALTH && followUp !is SourceFollowUp.Resolved
-        val news = source == ChatSource.NEWS && followUp !is SourceFollowUp.Resolved
-        val webSearch = (source != ChatSource.NONE && source != ChatSource.HEALTH && source != ChatSource.NEWS) || followUp is SourceFollowUp.Resolved
+        val news = source.isNews && followUp !is SourceFollowUp.Resolved
+        val webSearch = (source != ChatSource.NONE && source != ChatSource.HEALTH && !source.isNews) || followUp is SourceFollowUp.Resolved
         val reserve = webSearch || health || news // Health and News evidence (<=1,800 / <=2,860 tokens) share the Web reserve.
         val id = commands.begin() ?: run { status = "Another command is finishing. Try again shortly."; return }
         check(commands.claim(id))
@@ -323,13 +334,16 @@ class AssistantController(private val context: Context, private val scope: Corou
                 }
                 if (news) {
                     // One tool-free, streamed pass; evidence is never stored in history. Memory goes only to the system text.
-                    val ran = NewsTurn(newsRepository, TavilySearch::search, noNewsMessage = context.getString(R.string.assistant_news_unavailable))
+                    val ran = NewsTurn(newsRepository, TavilySearch::search, noNewsMessage = context.getString(R.string.assistant_news_unavailable),
+                        noRegionMessage = source.newsRegion?.let { context.getString(R.string.assistant_news_region_empty, context.getString(regionNewsLabel(source))) }
+                            ?: context.getString(R.string.assistant_news_unavailable))
                         .run(input, webBudget,
                             onSources = { sources, newsStatus -> withContext(Dispatchers.Main.immediate) {
                                 if (id == generation) { chat.searchDetails(turn, sources, ""); chat.newsStatus(turn, newsStatus) }
                             } },
                             infer = { system, evidence -> inferChat(evidence, history, onResponse, systemWithMemory(modelNewsInstructions(selected, system), block)) },
-                            onEmpty = { message -> withContext(Dispatchers.Main.immediate) { if (id == generation) complete(turn, message) } })
+                            onEmpty = { message -> withContext(Dispatchers.Main.immediate) { if (id == generation) complete(turn, message) } },
+                            region = source.newsRegion)
                     if (!ran) return@launch
                     val response = chat.response(turn)
                     require(response.isNotBlank()) { "No reply produced. No action performed." }

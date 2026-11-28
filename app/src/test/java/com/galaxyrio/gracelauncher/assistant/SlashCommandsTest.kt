@@ -5,12 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SlashCommandsTest {
-    private val all = listOf(WEB, NEWS, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY)
+    private val all = listOf(WEB, NEWS, WORLD_NEWS, USA_NEWS, EU_NEWS, INDIA_NEWS, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY)
 
     @Test fun loneSlashShowsAllRowsInFixedOrder() = assertEquals(all, slashSuggestions("/", true))
     @Test fun healthRowOnlyWithToken() = assertEquals(all - HEALTH, slashSuggestions("/", false))
     @Test fun prefixMatches() {
-        assertEquals(listOf(WEB, WIKIPEDIA), slashSuggestions("/w", true))
+        assertEquals(listOf(WEB, WORLD_NEWS, WIKIPEDIA), slashSuggestions("/w", true))
         assertEquals(listOf(NEWS), slashSuggestions("/ne", true))
         assertEquals(listOf(NEWS), slashSuggestions("/NEWS", false))
         assertEquals(listOf(WIKIPEDIA), slashSuggestions("/wi", true))
@@ -54,5 +54,29 @@ class SlashCommandsTest {
     }
     @Test fun bareSourceCommandWithTrailingSpaceHasNoRest() {
         assertEquals(ChatSource.WEB to "", parseSourcePrefix("/web  ", true))
+    }
+
+    @Test fun regionalRowsFollowNewsAndFilterByTheirOwnPrefix() {
+        assertEquals(listOf(WORLD_NEWS), slashSuggestions("/world", true))
+        assertEquals(listOf(USA_NEWS), slashSuggestions("/US", true))
+        assertEquals(listOf(EU_NEWS), slashSuggestions("/eu-n", true))
+        assertEquals(listOf(INDIA_NEWS), slashSuggestions("/india-news", true))
+        assertEquals(listOf(NEWS), slashSuggestions("/news", true)) // plain /news does not pick up the regional rows
+        assertEquals(listOf(INDIA_NEWS), slashSuggestions("/i", true))
+    }
+    @Test fun regionalAliasMapsToItsRegionAndRestIsTheNewsQuestion() {
+        assertEquals(ChatSource.NEWS_WORLD to "", parseRegionalNews("/world-news"))
+        assertEquals(ChatSource.NEWS_USA to "", parseRegionalNews("/usa-news  "))
+        assertEquals(ChatSource.NEWS_EU to "", parseRegionalNews("  /EU-News"))
+        assertEquals(ChatSource.NEWS_INDIA to "markets", parseRegionalNews("/india-news markets"))
+        assertEquals(ChatSource.NEWS_INDIA to "/remember x\nsource 2", parseRegionalNews("/INDIA-NEWS   /remember x\nsource 2"))
+        assertEquals(NewsRegion.INDIA, ChatSource.NEWS_INDIA.newsRegion); assertEquals(NewsRegion.WORLD, ChatSource.NEWS_WORLD.newsRegion)
+        assertEquals(NewsRegion.USA, ChatSource.NEWS_USA.newsRegion); assertEquals(NewsRegion.EU, ChatSource.NEWS_EU.newsRegion)
+        assertNull(ChatSource.NEWS.newsRegion); assertTrue(ChatSource.NEWS.isNews); assertTrue(ChatSource.NEWS_EU.isNews); assertFalse(ChatSource.WEB.isNews)
+    }
+    @Test fun regionalAliasRejectsLookalikesAndOtherCommands() {
+        for (s in listOf("/india-newsx", "/india-news-x", "/india-news.", "/india", "/news", "/news india", "/usa-new", "x /usa-news", "/uk-news"))
+            assertNull(s, parseRegionalNews(s))
+        assertNull(parseSourcePrefix("/india-news markets", true)) // not a plain source prefix; the controller routes aliases first
     }
 }

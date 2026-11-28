@@ -10,7 +10,7 @@ import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
 
 internal data class NewsItem(
-    val feedId: String, val category: String, val publisher: String, val title: String, val link: String,
+    val feedId: String, val publisher: String, val title: String, val link: String,
     val description: String, val publishedAtMs: Long, val fetchedAtMs: Long,
 )
 
@@ -31,10 +31,17 @@ internal object NewsParser {
             val date = text(e, "pubDate", "published", "updated", "dc:date")
             // A date more than 1 h ahead of the fetch is a feed error: use the fetch time so it cannot pin itself to the top.
             val published = parseDate(date)?.takeIf { it <= fetchedAtMs + MAX_FUTURE_MS } ?: fetchedAtMs
-            NewsItem(feed.id, feed.category, feed.publisher, AssistantController.utf8Prefix(title, MAX_TITLE_BYTES), link,
+            NewsItem(feed.id, feed.publisher, AssistantController.utf8Prefix(title, MAX_TITLE_BYTES), link,
                 AssistantController.utf8Prefix(description, MAX_DESCRIPTION_BYTES), published, fetchedAtMs)
         }
     }.getOrDefault(emptyList())
+
+    /** The feed's own title (RSS `channel > title`, Atom `feed > title`), trimmed to 80 chars; null when absent. */
+    fun feedTitle(xml: String): String? = runCatching {
+        val root = Jsoup.parse(xml, "", Parser.xmlParser())
+        val container = root.select("channel, feed").firstOrNull() ?: return null
+        text(container, "title").takeIf { it.isNotEmpty() }?.let { if (it.length > 80) it.take(80).trim() else it }
+    }.getOrNull()
 
     private fun child(e: Element, name: String) = e.children().firstOrNull { it.tagName() == name }
     private fun text(e: Element, vararg names: String): String =

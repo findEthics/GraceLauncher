@@ -6,7 +6,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 
-enum class ChatSource { WEB, WIKIPEDIA, NONE, HEALTH, NOTES, NEWS }
+/** The `NEWS_*` regional variants pin a News turn to one region's enabled feeds (RAM only, like every source). */
+enum class ChatSource { WEB, WIKIPEDIA, NONE, HEALTH, NOTES, NEWS, NEWS_WORLD, NEWS_USA, NEWS_EU, NEWS_INDIA }
+
+/** Any News-family source (plain or regional). */
+internal val ChatSource.isNews get() = this == ChatSource.NEWS || newsRegion != null
+
+/** The region a regional News source is pinned to; null for plain News and every other source. */
+internal val ChatSource.newsRegion: NewsRegion? get() = when (this) {
+    ChatSource.NEWS_WORLD -> NewsRegion.WORLD; ChatSource.NEWS_USA -> NewsRegion.USA
+    ChatSource.NEWS_EU -> NewsRegion.EU; ChatSource.NEWS_INDIA -> NewsRegion.INDIA
+    else -> null
+}
 
 internal data class ChatTurn(
     val id: Long, val request: String, val action: Boolean,
@@ -33,7 +44,7 @@ internal data class ChatTurn(
     fun number(index: Int) = sourceNumbers?.getOrNull(index) ?: (index + 1)
     val webSearch get() = source == ChatSource.WEB
     /** Web-style rich source cards: Web, and News (whose Tavily fallback cards are Web results). */
-    val richSources get() = source == ChatSource.WEB || source == ChatSource.NEWS
+    val richSources get() = source == ChatSource.WEB || source.isNews
     val showWikipediaSummaryAttribution get() = source == ChatSource.WIKIPEDIA && sources.isNotEmpty() &&
         complete && response.isNotBlank() && wikipediaSummaryGenerated
 }
@@ -61,7 +72,7 @@ class AssistantChatState {
         set(value) {
             val changed = value != selectedSource
             selectedSource = value
-            if (changed && value == ChatSource.NEWS) onNewsSelected?.invoke()
+            if (changed && value.isNews) onNewsSelected?.invoke()
         }
     /** One-shot memory action mode (separate from [source]); applies to the next submit only. */
     internal var memoryChip by mutableStateOf<com.galaxyrio.gracelauncher.assistant.memory.MemoryChip?>(null)

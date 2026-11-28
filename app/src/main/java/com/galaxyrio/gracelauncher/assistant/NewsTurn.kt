@@ -51,18 +51,29 @@ internal class NewsTurn(
     private val now: () -> Long = System::currentTimeMillis,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val noNewsMessage: String,
+    /** Shown when a [region]-pinned turn finds nothing (defaults to [noNewsMessage]). */
+    private val noRegionMessage: String = noNewsMessage,
+    private val oneOff: (NewsRegion, NewsTopic?) -> List<NewsFeed> = { r, t -> oneOffFeeds(r, t) },
 ) {
-    /** False when the turn ended without inference ([onEmpty] got the fixed message). */
+    /**
+     * False when the turn ended without inference ([onEmpty] got the fixed message). A non-null [region] pins the turn to the
+     * enabled feeds tagged with exactly that region: the question only chooses topic/keywords inside it, and there is no
+     * one-off fetch, broadening or Tavily fallback.
+     */
     suspend fun run(
         question: String,
         evidenceTokens: Int,
         onSources: suspend (List<WebSource>, NewsStatus) -> Unit,
         infer: suspend (system: String, input: String) -> Unit,
         onEmpty: suspend (String) -> Unit,
+        region: NewsRegion? = null,
     ): Boolean {
-        val archive = repo.ensureFresh(REFRESH_WAIT_MS)
+        if (region != null) return runRegional(question, region, evidenceTokens, onSources, infer, onEmpty)
         val query = NewsQuery.parse(question)
-        val selection = NewsMatcher.select(archive.items, query, now())
+        // A named region with no active feed gets a one-off catalog fetch for this reply only; settings are never changed.
+        val extra = query.region?.takeIf { r -> repo.activeFeedList().none { it.region == r } }?.let { oneOff(it, query.topic) }.orEmpty()
+        val archive = repo.ensureFresh(REFRESH_WAIT_MS, extra)
+        val selection = NewsMatcher.select(archive.items, query, now(), archive.feeds)
         var entries = selection.items.map(::entry)
         var status: NewsStatus = if (archive.fresh) NewsStatus.Fresh(archive.updatedAtMs) else NewsStatus.Cached(archive.updatedAtMs)
         if (selection.needsFallback) {
@@ -71,6 +82,23 @@ internal class NewsTurn(
             if (usable.isNotEmpty()) { entries = usable.map { Entry(it) }; status = NewsStatus.WebFallback }
         }
         if (entries.isEmpty()) { onEmpty(noNewsMessage); return false }
+        val evidence = NewsEvidence.build(entries, now(), evidenceTokens, zone)
+        onSources(evidence.sources, status)
+        infer(instructions(Instant.ofEpochMilli(now()).atZone(zone).toLocalDate().toString(), zone.id), "Question: $question\n\n${evidence.text}")
+        return true
+    }
+
+    private suspend fun runRegional(
+        question: String, region: NewsRegion, evidenceTokens: Int,
+        onSources: suspend (List<WebSource>, NewsStatus) -> Unit, infer: suspend (String, String) -> Unit, onEmpty: suspend (String) -> Unit,
+    ): Boolean {
+        val archive = repo.ensureFresh(REFRESH_WAIT_MS) // shared archive; the result only holds currently enabled feeds
+        // Only enabled feeds with the exact tag reach ranking (a refresh may have stored other feeds' items; untagged custom feeds are not in any region).
+        val scoped = archive.items.filter { archive.feeds[it.feedId]?.region == region }
+        val query = NewsQuery.parse(question).copy(region = region)
+        val entries = NewsMatcher.select(scoped, query, now(), archive.feeds, broaden = false).items.map(::entry)
+        if (entries.isEmpty()) { onEmpty(noRegionMessage); return false }
+        val status: NewsStatus = if (archive.fresh) NewsStatus.Fresh(archive.updatedAtMs) else NewsStatus.Cached(archive.updatedAtMs)
         val evidence = NewsEvidence.build(entries, now(), evidenceTokens, zone)
         onSources(evidence.sources, status)
         infer(instructions(Instant.ofEpochMilli(now()).atZone(zone).toLocalDate().toString(), zone.id), "Question: $question\n\n${evidence.text}")

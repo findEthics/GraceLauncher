@@ -74,7 +74,7 @@ import kotlinx.coroutines.withContext
 internal enum class SettingsPage {
     Root, Productivity, Clock, ClockStyle, Calendar, Weather, Themes, Advanced, About, HiddenApps, Folders, FolderEditor,
     Changelog, Licenses, AppLicense, IconPacks, IconDesigner, IconDesignerApp, PrivateSpace, PrivateSpaceEditor, Search,
-    MediaPlayer, OfflineAssistant, KeyboardShortcuts,
+    MediaPlayer, OfflineAssistant, KeyboardShortcuts, NewsCategory,
 }
 
 /** Navigation owns each page's saved state and seekable predictive-back transition. */
@@ -221,7 +221,10 @@ fun LauncherSettingsScreen(
                         }
                     }
                     SettingsPage.OfflineAssistant -> SettingsScaffold(stringResource(R.string.assistant_title), "settings_offline_assistant_page", back) { padding ->
-                        com.galaxyrio.gracelauncher.assistant.AssistantSettings(Modifier.fillMaxSize().padding(padding))
+                        com.galaxyrio.gracelauncher.assistant.AssistantSettings(Modifier.fillMaxSize().padding(padding)) { navigate(SettingsPage.NewsCategory) }
+                    }
+                    SettingsPage.NewsCategory -> SettingsScaffold(stringResource(R.string.news_category_title), "settings_news_category_page", back) { padding ->
+                        com.galaxyrio.gracelauncher.assistant.NewsCategorySettings(Modifier.fillMaxSize().padding(padding))
                     }
                     SettingsPage.KeyboardShortcuts -> SettingsScaffold(stringResource(R.string.settings_keyboard_shortcuts), "settings_keyboard_shortcuts_page", back) { padding ->
                         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp),

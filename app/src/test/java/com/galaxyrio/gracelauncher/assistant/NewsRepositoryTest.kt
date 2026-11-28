@@ -19,7 +19,7 @@ class NewsRepositoryTest {
         NewsFixtures.rss(now, Triple("Story from ${f.id}", "desc", 5), tag = f.id)
     }
     private fun repo(deadlineMs: Long = NewsRepository.FEED_DEADLINE_MS) =
-        NewsRepository(store, listOf(feedA, feedB), { f -> calls.incrementAndGet(); fetch(f) }, { now }, scope, deadlineMs)
+        NewsRepository(store, { listOf(feedA, feedB) }, { f -> calls.incrementAndGet(); fetch(f) }, { now }, scope, deadlineMs)
     @After fun stop() = scope.cancel()
 
     @Test fun emptyArchiveRefreshesAllFeedsOnceAndIsFresh() = runBlocking {
@@ -77,7 +77,7 @@ class NewsRepositoryTest {
     }
 
     @Test fun archiveLoadsFromStoreAndIsFreshWithoutFetch() = runBlocking {
-        store.archive = NewsArchive.EMPTY.merge(listOf(NewsItem("a", "general", "P", "T", "https://x.example/1", "d", T0, T0)), T0)
+        store.archive = NewsArchive.EMPTY.merge(listOf(NewsItem("a", "P", "T", "https://x.example/1", "d", T0, T0)), T0)
         val r = repo().ensureFresh(1_000)
         assertTrue(r.fresh); assertEquals(0, calls.get()); assertEquals(1, r.items.size)
     }
@@ -130,11 +130,62 @@ class NewsRepositoryTest {
     }
 
     @Test fun archiveItemsOlderThan72hAreNotReturnedEvenWhenRefreshFails() = runBlocking {
-        val old = NewsItem("a", "general", "P", "Old", "https://x.example/old", "d", T0 - 10 * 86_400_000L, T0 - 10 * 86_400_000L)
-        val recent = NewsItem("a", "general", "P", "Recent", "https://x.example/new", "d", T0 - 3_600_000L, T0 - 3_600_000L)
+        val old = NewsItem("a", "P", "Old", "https://x.example/old", "d", T0 - 10 * 86_400_000L, T0 - 10 * 86_400_000L)
+        val recent = NewsItem("a", "P", "Recent", "https://x.example/new", "d", T0 - 3_600_000L, T0 - 3_600_000L)
         store.archive = NewsArchive(listOf(old, recent), T0 - 3_600_000L)
         fetch = { throw IOException("offline") }
         val r = repo().ensureFresh(1_000)
         assertEquals(listOf("Recent"), r.items.map { it.title })
+    }
+
+    @Test fun atMost8FeedsAreFetchedConcurrently() = runBlocking {
+        val many = (1..20).map { NewsFeed("f$it", "P$it", "https://f$it.example/rss") }
+        val running = AtomicInteger(); val peak = AtomicInteger()
+        val r = NewsRepository(store, { many }, { f ->
+            peak.accumulateAndGet(running.incrementAndGet()) { a, b -> maxOf(a, b) }
+            delay(50); running.decrementAndGet()
+            NewsFixtures.rss(now, Triple("S ${f.id}", "d", 1), tag = f.id)
+        }, { now }, scope)
+        val res = r.ensureFresh(10_000)
+        assertEquals(20, res.items.size); assertTrue("peak ${peak.get()}", peak.get() in 2..8)
+    }
+
+    @Test fun itemsMergeIncrementallyAndWaiterGetsPartialWhileRefreshContinues() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        fetch = { f -> if (f.id == "b") { gate.await() }; NewsFixtures.rss(now, Triple("S ${f.id}", "d", 1), tag = f.id) }
+        val repo = repo()
+        val partial = repo.ensureFresh(300)
+        assertEquals(listOf("S a"), partial.items.map { it.title }); assertFalse(partial.fresh) // answered before the refresh finished
+        gate.complete(Unit)
+        val done = repo.ensureFresh(5_000)
+        assertTrue(done.fresh); assertEquals(setOf("S a", "S b"), done.items.map { it.title }.toSet())
+        assertEquals(2, calls.get()); assertEquals(1, store.writes) // one persisted write, shared refresh was not cancelled
+    }
+
+    @Test fun activeSetChangeMakesArchiveStaleAndInactiveFeedItemsAreFiltered() = runBlocking {
+        var active = listOf(feedA, feedB)
+        val repo = NewsRepository(store, { active }, { f -> calls.incrementAndGet(); fetch(f) }, { now }, scope)
+        repo.ensureFresh(1_000); assertEquals(2, calls.get())
+        repo.ensureFresh(1_000); assertEquals(2, calls.get()) // unchanged set: fresh
+        active = listOf(feedA)
+        val r = repo.ensureFresh(1_000)
+        assertEquals(3, calls.get()) // refreshed because the active set changed
+        assertEquals(listOf("Story from a"), r.items.map { it.title }); assertTrue(r.fresh)
+    }
+
+    @Test fun inactiveFeedItemsAreExcludedBeforeAnyRefresh() = runBlocking {
+        val gate = CompletableDeferred<Unit>(); fetch = { gate.await(); "" }
+        store.archive = NewsArchive(listOf(NewsItem("a", "P", "A", "https://x.example/1", "d", T0, T0), NewsItem("zz", "P", "Z", "https://x.example/2", "d", T0, T0)), T0, setOf("a", "zz"))
+        val r = repo().ensureFresh(100)
+        assertEquals(listOf("A"), r.items.map { it.title }); assertFalse(r.fresh)
+        gate.complete(Unit); Unit
+    }
+
+    @Test fun oneOffFeedsAreFetchedForThisCallOnlyAndDoNotStampTheArchive() = runBlocking {
+        val jp = NewsFeed("jp", "JP", "https://jp.example/rss", NewsRegion.JAPAN, setOf(NewsTopic.TOP), true)
+        val repo = repo(); repo.ensureFresh(1_000); val before = calls.get()
+        val r = repo.ensureFresh(1_000, listOf(jp))
+        assertEquals(before + 1, calls.get()); assertTrue(r.items.any { it.feedId == "jp" }); assertTrue(jp.id in r.feeds)
+        assertTrue(repo.ensureFresh(1_000).items.none { it.feedId == "jp" }) // not active, so excluded later
     }
 }

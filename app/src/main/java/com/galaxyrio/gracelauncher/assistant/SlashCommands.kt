@@ -4,7 +4,9 @@ import java.util.Locale
 
 /** Rows of the chat `/` popup, in display order. Aliases match but never get their own row. */
 internal enum class SlashCommand(val token: String, val aliases: List<String>) {
-    WEB("web", emptyList()), NEWS("news", emptyList()), WIKIPEDIA("wikipedia", listOf("wiki")), HEALTH("health", emptyList()),
+    WEB("web", emptyList()), NEWS("news", emptyList()),
+    WORLD_NEWS("world-news", emptyList()), USA_NEWS("usa-news", emptyList()), EU_NEWS("eu-news", emptyList()), INDIA_NEWS("india-news", emptyList()),
+    WIKIPEDIA("wikipedia", listOf("wiki")), HEALTH("health", emptyList()),
     NOTES("notes-read", emptyList()), TODO("todo", emptyList()), NOTE("note", emptyList()),
     REMEMBER("remember", listOf("save")), RECALL("recall", emptyList()),
     FORGET("forget", listOf("delete")), PURGE("purge", listOf("erase")), HISTORY("history", emptyList()),
@@ -35,4 +37,20 @@ internal fun parseSourcePrefix(input: String, healthAvailable: Boolean, notesAva
         else -> return null
     }
     return source to m.groupValues[2].trim()
+}
+
+/** Regional News aliases: the source each pins, and what [parseRegionalNews] recognizes. */
+internal val SlashCommand.regionalSource: ChatSource? get() = when (this) {
+    SlashCommand.WORLD_NEWS -> ChatSource.NEWS_WORLD; SlashCommand.USA_NEWS -> ChatSource.NEWS_USA
+    SlashCommand.EU_NEWS -> ChatSource.NEWS_EU; SlashCommand.INDIA_NEWS -> ChatSource.NEWS_INDIA
+    else -> null
+}
+
+private val REGIONAL_NEWS = Regex("^/(world-news|usa-news|eu-news|india-news)(?:\\s+(.*))?$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+/** A whole regional alias (case-insensitive, at end of input or before whitespace) → (source, rest); rest is the News question and may be blank. */
+internal fun parseRegionalNews(input: String): Pair<ChatSource, String>? {
+    val m = REGIONAL_NEWS.matchEntire(input.trimStart()) ?: return null
+    val command = SlashCommand.entries.first { it.token == m.groupValues[1].lowercase(Locale.ROOT) }
+    return command.regionalSource!! to m.groupValues[2].trim()
 }

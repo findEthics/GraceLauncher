@@ -6,7 +6,7 @@ import org.junit.Test
 
 class NewsParserTest {
     private fun fixture(name: String) = checkNotNull(javaClass.getResourceAsStream("/news/$name")).readBytes().toString(Charsets.UTF_8)
-    private fun feed(id: String = "f", category: String = "general") = NewsFeed(id, category, "Pub $id", "https://example.com/$id")
+    private fun feed(id: String = "f") = NewsFeed(id, "Pub $id", "https://example.com/$id")
     private fun ms(iso: String) = Instant.parse(iso).toEpochMilli()
     private val fetched = ms("2026-12-01T00:00:00Z")
 
@@ -23,15 +23,14 @@ class NewsParserTest {
     }
 
     @Test fun rssWithoutCdataAndEntities() {
-        val items = NewsParser.parse(fixture("dw-germany.xml"), feed("dw", "germany"), fetched)
+        val items = NewsParser.parse(fixture("dw-germany.xml"), feed("dw"), fetched)
         assertEquals(12, items.size)
         assertEquals("Historic €550,000 ruling: German court holds Catholic Church liable for priest's abuse", items.first().title)
-        assertEquals("germany", items.first().category)
         assertEquals(ms("2026-11-27T10:08:00Z"), items.first().publishedAtMs)
     }
 
     @Test fun atomFixtureUsesAlternateLinkSummaryAndIsoDate() {
-        val items = NewsParser.parse(fixture("verge-atom.xml"), feed("verge", "tech"), fetched)
+        val items = NewsParser.parse(fixture("verge-atom.xml"), feed("verge"), fetched)
         assertEquals(10, items.size)
         val first = items.first()
         assertEquals("Our favorite headphones and earbuds are cheaper than ever ahead of Black Friday", first.title)
@@ -40,7 +39,7 @@ class NewsParserTest {
         assertEquals(ms("2026-11-27T10:30:00Z"), first.publishedAtMs)
     }
 
-    @Test fun sportFixtureParses() = assertTrue(NewsParser.parse(fixture("bbc-sport.xml"), feed("s", "sports"), 0).size >= 50)
+    @Test fun sportFixtureParses() = assertTrue(NewsParser.parse(fixture("bbc-sport.xml"), feed("s"), 0).size >= 50)
 
     @Test fun htmlDescriptionBecomesPlainText() {
         val xml = """<rss><channel><item><title>T</title><link>https://a.com/x</link>
@@ -97,5 +96,17 @@ class NewsParserTest {
             <description>Fish &amp;amp; chips&amp;#10;second line &amp;lt;b&amp;gt;</description></item></channel></rss>"""
         val d = NewsParser.parse(xml, feed(), 0).single().description
         assertFalse(d, d.contains("&#10;")); assertFalse(d, d.contains("&amp;"))
+    }
+
+    @Test fun feedTitleFromRssAndAtom() {
+        assertEquals("BBC News", NewsParser.feedTitle(fixture("bbc-world.xml")))
+        assertEquals("The Verge", NewsParser.feedTitle(fixture("verge-atom.xml")))
+    }
+
+    @Test fun feedTitleDecodesTrimsAndCaps() {
+        assertEquals("Tom & Jerry's", NewsParser.feedTitle("<rss><channel><title>  Tom &amp; Jerry's \n</title><item><title>x</title></item></channel></rss>"))
+        assertEquals(80, NewsParser.feedTitle("<rss><channel><title>${"x".repeat(200)}</title></channel></rss>")!!.length)
+        assertNull(NewsParser.feedTitle("<rss><channel><item><title>x</title></item></channel></rss>"))
+        assertNull(NewsParser.feedTitle("not xml"))
     }
 }

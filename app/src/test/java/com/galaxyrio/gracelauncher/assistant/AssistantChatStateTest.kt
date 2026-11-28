@@ -334,4 +334,23 @@ class AssistantChatStateTest {
         assertEquals(NewsStatus.Fresh(5), turn.newsStatus); assertTrue(turn.richSources); assertFalse(turn.webSearch)
         assertEquals(ChatSource.NEWS, turn.source)
     }
+
+    @Test fun regionalNewsSourceIsRamOnlyExclusiveAndKeepsItsRegionAcrossTurnsAndMinimize() {
+        val chat = AssistantChatState()
+        var prefetches = 0
+        chat.onNewsSelected = { prefetches++ }
+        chat.source = ChatSource.NEWS_INDIA; assertEquals(1, prefetches)
+        chat.open(); chat.minimize(); chat.open()
+        assertEquals(ChatSource.NEWS_INDIA, chat.source)
+        val id = chat.begin("Latest news today", false)
+        chat.begin("and sports?", false)
+        assertEquals(listOf(ChatSource.NEWS_INDIA, ChatSource.NEWS_INDIA), chat.turns.map { it.source })
+        chat.searchDetails(id, listOf(WebSource("t", "https://a.example/1", "c", provider = ChatSource.NEWS)), "")
+        assertTrue(chat.turns.first().richSources)
+        chat.source = ChatSource.NEWS_EU; assertEquals(ChatSource.NEWS_EU, chat.source); assertEquals(2, prefetches) // replaced, not added
+        chat.source = ChatSource.NEWS; assertEquals(ChatSource.NEWS, chat.source) // + menu / plain News replaces the region
+        chat.source = ChatSource.NEWS_USA
+        chat.applyShortcut(ChatShortcut.CLEAR_CHIPS); assertEquals(ChatSource.NONE, chat.source)
+        chat.source = ChatSource.NEWS_WORLD; chat.clear(); assertEquals(ChatSource.NONE, chat.source)
+    }
 }

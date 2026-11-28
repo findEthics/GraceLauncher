@@ -7,7 +7,7 @@ class NewsArchiveTest {
     private val now = 1_800_000_000_000L
     private val hour = 3_600_000L
     private fun item(link: String, title: String = "T", ageH: Long = 1, desc: String = "d", feed: String = "f") =
-        NewsItem(feed, "general", "P", title, link, desc, now - ageH * hour, now)
+        NewsItem(feed, "P", title, link, desc, now - ageH * hour, now)
 
     @Test fun normalizeLinkStripsNoiseAndCase() {
         val a = NewsArchive.normalizeLink("HTTPS://WWW.Example.com/a/b/?utm_source=x&id=7&utm_medium=y#frag")
