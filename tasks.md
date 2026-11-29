@@ -1,7 +1,10 @@
 # Tasks
 
-## 2026-11-29 Release 1.2.22/30 (notification icons + Preview Back + Color/White) — in progress
-- Version bump 1.2.21/29 -> 1.2.22/30 only; feature source unchanged since the 794-JVM / lint / 8-of-8 5590 evidence below. Signed APK + 5558 smoke results are recorded in a later evidence commit.
+## 2026-11-29 Release 1.2.22/30 (notification icons + Preview Back + Color/White) — signed APK built, 5558 smoke: Web NOT PASS
+- Source commit `1fb3c49` (feature + 1.2.22/30 bump; plans/handoffs/.agents excluded, unrelated dirt preserved). No push. Feature evidence reused (794 JVM, lint, 8/8 on 5590), not rerun.
+- APK `app/build/reports/release-1.2.22/GraceLauncher-1.2.22-signed.apk`, 60,048,526 B, SHA-256 `8ee7a7fd1a24b383243d9b105d7a3017ee541098016c49467068142fcf348630`, cert `7c928de3…`. v2/v3, ZIP16, badging 1.2.22/30 non-debuggable, DEX retention PASS.
+- 5558 only: `install -r` from 1.2.21/29, installed hash matches. Smoke (semantic): Home, local chat, Wikipedia (reply + 2 cards + partial notice), Health (Live 15:21), notification-icons White selected, Preview Back closes only Preview then parent: PASS. **Web: reply but "no usable sources" — not a pass; not retried/diagnosed.** Crash scan since install: 0 markers (buffers not cleared).
+- Open: Web source retrieval on 5558, visuals, native AOD/mask/OEM/power, native ELF 16KB.
 
 ## 2026-11-29 Preview Back + configurable White icons — 8/8 on emulator-5590
 - Plan: last section of `assets/plans/2026-11-29-assistant-send-button-aod-ring.md`. Source: `RingSettings.kt` (Preview-only `BackHandler`, Icon color Color/White radios, mode passed to preview/samples), `RingPreferences.kt` (`color_mode`), `RingState.kt` (`RingColorMode`, missing/invalid -> White), `RingColor.kt` (`ringWhitePixels`), `RingIcons.kt` (mode in cache key; White rasterizes raw symbol or badged artwork, bypassing accent/dominant color), `RingOverlay.kt`, strings.
