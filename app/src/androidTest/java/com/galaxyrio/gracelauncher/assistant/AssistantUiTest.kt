@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.platform.app.InstrumentationRegistry
 import com.galaxyrio.gracelauncher.R
+import com.galaxyrio.gracelauncher.assistant.memory.MemoryChip
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -299,7 +300,7 @@ class AssistantUiTest {
         val chat = AssistantChatState()
         var sends = 0
         compose.setContent { MaterialTheme {
-            AssistantChatWindow(chat, false, true, "", onSend = { sends++; chat.draft = "" }, onStop = {}, onClose = {})
+            AssistantChatWindow(chat, false, true, "", showSend = false, onSend = { sends++; chat.draft = "" }, onStop = {}, onClose = {})
         } }
         compose.onNodeWithTag("assistant_send").assertDoesNotExist()
         compose.onNodeWithTag("assistant_chat_input").performImeAction()
@@ -310,6 +311,56 @@ class AssistantUiTest {
         compose.onNodeWithTag("assistant_chat_input").performTextInput("! Turn on the flashlight")
         compose.onNodeWithTag("assistant_chat_input").performImeAction()
         compose.runOnIdle { assertEquals(2, sends) }
+    }
+    @Test fun sendButtonFollowsEnterRulesAndSubmitsOnce() {
+        val chat = AssistantChatState()
+        var sends = 0
+        compose.setContent { MaterialTheme {
+            AssistantChatWindow(chat, false, true, "", onSend = { sends++; chat.draft = "" }, onStop = {}, onClose = {})
+        } }
+        compose.onNodeWithTag("assistant_send").assertContentDescriptionEquals(
+            InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.assistant_send)).performClick()
+        compose.runOnIdle { assertEquals(0, sends) } // blank draft, no Recall chip
+        compose.onNodeWithTag("assistant_chat_input").performTextInput("question")
+        compose.onNodeWithTag("assistant_send").performClick()
+        compose.runOnIdle { assertEquals(1, sends) }
+        chat.memoryChip = MemoryChip.RECALL
+        compose.onNodeWithTag("assistant_send").performClick()
+        compose.runOnIdle { assertEquals(2, sends) } // Recall may submit without text
+    }
+    @Test fun sendButtonAppliesHighlightedSlashRowInsteadOfSending() {
+        val chat = AssistantChatState()
+        var sends = 0
+        compose.setContent { MaterialTheme {
+            AssistantChatWindow(chat, false, true, "", onSend = { sends++ }, onStop = {}, onClose = {})
+        } }
+        compose.onNodeWithTag("assistant_chat_input").performTextInput("/web")
+        compose.onNodeWithTag("assistant_send").performClick()
+        compose.runOnIdle { assertEquals(0, sends); assertEquals(ChatSource.WEB, chat.source) }
+    }
+    @Test fun busyShowsStopInsteadOfSendEvenWhenSendIsOff() {
+        val chat = AssistantChatState()
+        for (showSend in listOf(true, false)) {
+            compose.setContent { MaterialTheme {
+                AssistantChatWindow(chat, true, true, "", showSend = showSend, onSend = {}, onStop = {}, onClose = {})
+            } }
+            compose.onNodeWithTag("assistant_stop").assertExists()
+            compose.onNodeWithTag("assistant_send").assertDoesNotExist()
+        }
+    }
+    @Test fun sendButtonPreferenceDefaultsOnAndPersists() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("offline_assistant", android.content.Context.MODE_PRIVATE)
+        val had = prefs.contains("show_send_button")
+        val original = prefs.getBoolean("show_send_button", true)
+        compose.runOnUiThread { prefs.edit().remove("show_send_button").apply() }
+        try {
+            compose.setContent { MaterialTheme { AssistantSettings() } }
+            compose.onNodeWithTag("assistant_show_send_button").performScrollTo().assertIsOn().performClick().assertIsOff()
+            compose.runOnIdle { assertFalse(prefs.getBoolean("show_send_button", true)) }
+        } finally {
+            compose.runOnUiThread { val e = prefs.edit(); if (had) e.putBoolean("show_send_button", original) else e.remove("show_send_button"); e.apply() }
+        }
     }
     @Test fun busyEnterDoesNotSubmitAndCommittedActionCannotBeStopped() {
         val chat = AssistantChatState().apply { draft = "another request" }

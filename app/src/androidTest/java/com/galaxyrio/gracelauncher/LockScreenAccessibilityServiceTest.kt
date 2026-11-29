@@ -10,6 +10,7 @@ import com.galaxyrio.gracelauncher.platform.LockScreenAccessibilityService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -31,5 +32,14 @@ class LockScreenAccessibilityServiceTest {
         assertEquals(0, serviceInfo.flags and AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE)
         assertEquals(0, serviceInfo.capabilities)
         if (Build.VERSION.SDK_INT >= 31) assertFalse(serviceInfo.isAccessibilityTool)
+    }
+
+    @Test
+    fun descriptionDisclosesTheOptionalRingWithoutBroaderCapabilities() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val info = manager.installedAccessibilityServiceList.single { it.resolveInfo.serviceInfo.name == LockScreenAccessibilityService::class.java.name }
+        assertTrue(info.loadDescription(context.packageManager).orEmpty().contains("ring"))
+        assertFalse(info.canRetrieveWindowContent)
     }
 }

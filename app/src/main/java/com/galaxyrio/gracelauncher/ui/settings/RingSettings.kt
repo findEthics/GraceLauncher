@@ -1,0 +1,157 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.galaxyrio.gracelauncher.ui.settings
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.galaxyrio.gracelauncher.R
+import com.galaxyrio.gracelauncher.data.media.MediaAccess
+import com.galaxyrio.gracelauncher.platform.LockScreenAccessibilityService
+import com.galaxyrio.gracelauncher.ring.*
+import com.galaxyrio.gracelauncher.ui.LauncherActions
+import kotlin.math.roundToInt
+
+@Composable
+internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember(context) { RingPreferences(context) }
+    DisposableEffect(prefs) { onDispose { prefs.close() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var notificationAccess by remember { mutableStateOf(MediaAccess.isGranted(context)) }
+    var accessibilityAccess by remember { mutableStateOf(LockScreenAccessibilityService.isEnabled(context)) }
+    // Preview exists only while this page is visible; any pause/stop turns it off.
+    var preview by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationAccess = MediaAccess.isGranted(context); accessibilityAccess = LockScreenAccessibilityService.isEnabled(context)
+            } else if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) preview = false
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); preview = false }
+    }
+    val configuration = LocalConfiguration.current
+    val scene = remember(configuration) { RingScene.read(context) }
+    val cal = prefs.calibration
+    val resolved = scene?.resolved(cal)
+    val blocked = prefs.enabled && !(notificationAccess && accessibilityAccess)
+    val primary = MaterialTheme.colorScheme.primary
+    Box(Modifier.fillMaxSize()) {
+        SettingsScaffold(stringResource(R.string.ring_title), "settings_ring", onBack) { padding ->
+            SettingsList(padding) {
+                item {
+                    SettingsToggleItem(stringResource(R.string.ring_enable), stringResource(R.string.ring_enable_summary),
+                        prefs.enabled, 0, 1, "ring_enable") { prefs.enable(it) }
+                }
+                item { SettingsHeading(stringResource(R.string.ring_status_heading)) }
+                item {
+                    Column(Modifier.fillMaxWidth().testTag("ring_status")) {
+                        Text(stringResource(if (blocked) R.string.ring_status_blocked else if (prefs.enabled) R.string.ring_status_ready else R.string.ring_status_off),
+                            style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.ring_disclosure), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (!notificationAccess) item {
+                    SettingsActionItem(stringResource(R.string.notification_allow), stringResource(R.string.ring_notification_access_needed),
+                        0, if (accessibilityAccess) 1 else 2, "ring_notification_access", onClick = actions.requestMediaAccess)
+                }
+                if (!accessibilityAccess) item {
+                    SettingsActionItem(stringResource(R.string.ring_accessibility_action), stringResource(R.string.ring_accessibility_access_needed),
+                        if (notificationAccess) 0 else 1, if (notificationAccess) 1 else 2, "ring_accessibility_access", onClick = actions.openAccessibilitySettings)
+                }
+                item { SettingsHeading(stringResource(R.string.ring_mode_heading)) }
+                item {
+                    Column(Modifier.selectableGroup()) {
+                        for (mode in RingMode.entries) {
+                            val label = stringResource(if (mode == RingMode.Breathing) R.string.ring_mode_breathing else R.string.ring_mode_steady)
+                            Row(Modifier.fillMaxWidth().selectable(prefs.mode == mode, role = Role.RadioButton, onClick = { prefs.mode(mode) })
+                                .padding(vertical = 8.dp).testTag("ring_mode_${mode.name.lowercase()}"), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(prefs.mode == mode, onClick = null)
+                                Text(label, Modifier.padding(start = 12.dp))
+                            }
+                        }
+                    }
+                }
+                item { SettingsHeading(stringResource(R.string.ring_calibration_heading)) }
+                if (scene != null && resolved != null) {
+                    val w = scene.frame.naturalWidth.roundToInt(); val h = scene.frame.naturalHeight.roundToInt()
+                    item { RingNumberRow(stringResource(R.string.ring_offset_x), resolved.offsetX, -w..w, "ring_x") { prefs.calibrate(cal.copy(offsetX = it)) } }
+                    item { RingNumberRow(stringResource(R.string.ring_offset_y), resolved.offsetY, -h..h, "ring_y") { prefs.calibrate(cal.copy(offsetY = it)) } }
+                    item {
+                        RingNumberRow(stringResource(R.string.ring_diameter), resolved.diameter, RingGeometry.MIN_DIAMETER..RingGeometry.MAX_DIAMETER, "ring_diameter") {
+                            prefs.calibrate(cal.copy(diameter = it, thickness = cal.thickness.coerceAtMost(RingGeometry.maxThickness(it))))
+                        }
+                    }
+                    item {
+                        RingNumberRow(stringResource(R.string.ring_thickness), resolved.thickness, RingGeometry.MIN_THICKNESS..RingGeometry.maxThickness(resolved.diameter), "ring_thickness") {
+                            prefs.calibrate(cal.copy(thickness = it))
+                        }
+                    }
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton(onClick = { preview = !preview }, modifier = Modifier.testTag("ring_preview")) {
+                                Text(stringResource(if (preview) R.string.ring_preview_stop else R.string.ring_preview))
+                            }
+                            TextButton(onClick = { prefs.resetCalibration() }, modifier = Modifier.testTag("ring_reset")) { Text(stringResource(R.string.ring_reset)) }
+                        }
+                    }
+                }
+            }
+        }
+        // Local, non-interactive preview at the real position; it is part of this page only (no window/global overlay).
+        if (preview && scene != null) {
+            val placement = scene.place(cal)
+            Canvas(Modifier.fillMaxSize().testTag("ring_preview_canvas")) {
+                val d = density
+                val t = placement.thickness * d
+                drawCircle(primary, radius = (placement.outer * d - t) / 2f, center = Offset(placement.centerX * d, placement.centerY * d), style = Stroke(t))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RingNumberRow(title: String, value: Int, range: IntRange, tag: String, onChange: (Int) -> Unit) {
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    val parsed = parseRingDp(text, range)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Slider(value.toFloat(), { onChange(it.roundToInt().coerceIn(range)) }, Modifier.weight(1f).testTag(tag).semantics { contentDescription = title },
+                valueRange = range.first.toFloat()..range.last.toFloat(), steps = (range.last - range.first - 1).coerceIn(0, 10_000))
+            OutlinedTextField(text, { text = it; parseRingDp(it, range)?.let(onChange) }, Modifier.width(96.dp).testTag("${tag}_value"),
+                singleLine = true, isError = parsed == null, suffix = { Text(stringResource(R.string.ring_dp)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        }
+    }
+}

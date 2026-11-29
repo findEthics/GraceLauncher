@@ -29,6 +29,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     private val prefs = context.getSharedPreferences("offline_assistant", Context.MODE_PRIVATE)
     var enabled by mutableStateOf(prefs.getBoolean("enabled", false)); private set
     var homeButtonVisible by mutableStateOf(prefs.getBoolean("show_home_button", true)); private set
+    var sendButtonVisible by mutableStateOf(prefs.getBoolean("show_send_button", true)); private set
     var suggestOnClose by mutableStateOf(prefs.getBoolean("suggest_on_close", false)); private set
     var selected by mutableStateOf(parseSelectedModel(prefs.getString("model", null))); private set
     var status by mutableStateOf(""); private set
@@ -92,6 +93,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         val switched = model != selected
         selected = model
         homeButtonVisible = prefs.getBoolean("show_home_button", true)
+        sendButtonVisible = prefs.getBoolean("show_send_button", true)
         suggestOnClose = prefs.getBoolean("suggest_on_close", false)
         lastPass = loadLastPass() // Advanced runs another controller
         if (!suggestOnClose) suggestions.onEnd(ChatEnd.DISABLE, emptyList(), false) // cancels a running pass (no-op outcome when none) and clears the file
@@ -106,6 +108,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     }
     fun enable(value: Boolean) { prefs.edit().putBoolean("enabled", value).apply() }
     fun showHomeButton(value: Boolean) { prefs.edit().putBoolean("show_home_button", value).apply() }
+    fun showSendButton(value: Boolean) { prefs.edit().putBoolean("show_send_button", value).apply() }
     fun suggestOnClose(value: Boolean) { prefs.edit().putBoolean("suggest_on_close", value).apply() }
     fun ready(model: AssistantModel = selected) = files.ready(model)
     var downloading = false; private set

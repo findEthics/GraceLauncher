@@ -6,13 +6,17 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import com.galaxyrio.gracelauncher.ring.RingOverlay
 import java.lang.ref.WeakReference
 
-/** Performs the single system action requested by the user's double-tap gesture. */
+/** Performs the user's double-tap lock action and, only if enabled, draws the optional AOD notification ring. */
 class LockScreenAccessibilityService : AccessibilityService() {
+    private var ring: RingOverlay? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         currentService = WeakReference(this)
+        if (ring == null) ring = runCatching { RingOverlay(this) }.getOrNull()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -30,6 +34,7 @@ class LockScreenAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     private fun clearServiceReference() {
+        ring?.stop(); ring = null
         if (currentService?.get() === this) currentService = null
     }
 
@@ -47,7 +52,7 @@ class LockScreenAccessibilityService : AccessibilityService() {
             }
         }
 
-        private fun isEnabled(context: Context): Boolean {
+        internal fun isEnabled(context: Context): Boolean {
             if (Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) return false
             val component = ComponentName(context, LockScreenAccessibilityService::class.java)
             return Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)

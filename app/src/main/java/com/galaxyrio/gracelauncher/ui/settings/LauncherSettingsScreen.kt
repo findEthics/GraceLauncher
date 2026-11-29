@@ -74,7 +74,7 @@ import kotlinx.coroutines.withContext
 internal enum class SettingsPage {
     Root, Productivity, Clock, ClockStyle, Calendar, Weather, Themes, Advanced, About, HiddenApps, Folders, FolderEditor,
     Changelog, Licenses, AppLicense, IconPacks, IconDesigner, IconDesignerApp, PrivateSpace, PrivateSpaceEditor, Search,
-    MediaPlayer, OfflineAssistant, KeyboardShortcuts, NewsCategory,
+    MediaPlayer, OfflineAssistant, KeyboardShortcuts, NewsCategory, NotificationRing,
 }
 
 /** Navigation owns each page's saved state and seekable predictive-back transition. */
@@ -182,6 +182,7 @@ fun LauncherSettingsScreen(
                 } else when (page) {
                     SettingsPage.Root -> SettingsHome(uiState.isDefaultHome, actions.requestDefaultHome, back, navigate)
                     SettingsPage.Productivity -> ProductivitySettings(uiState, actions, back, navigate)
+                    SettingsPage.NotificationRing -> RingSettings(actions, back)
                     SettingsPage.Clock -> ClockSettings(uiState, actions, back)
                     SettingsPage.Search -> SearchSettingsScreen(uiState, actions, back)
                     SettingsPage.MediaPlayer -> MediaPlayerSettings(uiState, actions, back)

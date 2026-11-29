@@ -96,7 +96,7 @@ fun AssistantHome(assistant: AssistantController, modifier: Modifier = Modifier)
 internal fun AssistantChat(assistant: AssistantController) {
     if (!assistant.chat.visible) return
     AssistantChatWindow(assistant.chat, assistant.busy, assistant.canCancel, assistant.status,
-        onSend = assistant::submit, onStop = assistant::cancel, onClose = assistant::closeChat,
+        showSend = assistant.sendButtonVisible, onSend = assistant::submit, onStop = assistant::cancel, onClose = assistant::closeChat,
         onFocus = assistant::composerFocusChanged, healthAvailable = assistant.healthAvailable, memoryActions = assistant.memoryActions,
         onShared = assistant::submitShared, notesAvailable = assistant.notesAvailable,
         onNotesEdit = assistant::editNotesProposal, onNotesAdd = assistant::addNotesProposal,
@@ -194,7 +194,7 @@ private fun Modifier.highlightWhenActive(interaction: MutableInteractionSource):
 @Composable
 internal fun AssistantChatWindow(
     chat: AssistantChatState, busy: Boolean, canCancel: Boolean, status: String,
-    onSend: () -> Unit, onStop: () -> Unit, onClose: () -> Unit, onFocus: (Boolean) -> Unit = {}, healthAvailable: Boolean = false,
+    showSend: Boolean = true, onSend: () -> Unit, onStop: () -> Unit, onClose: () -> Unit, onFocus: (Boolean) -> Unit = {}, healthAvailable: Boolean = false,
     memoryActions: MemoryActions = MemoryActions.None, onShared: (SharedAction) -> Unit = {},
     notesAvailable: Boolean = false,
     onNotesEdit: (Long, Long, String, Boolean) -> Unit = { _, _, _, _ -> },
@@ -459,16 +459,27 @@ internal fun AssistantChatWindow(
                         }
                     },
                     trailingIcon = {
-                        if (busy) IconButton(
-                            onClick = onStop,
-                            enabled = canCancel,
-                            modifier = Modifier.testTag("assistant_stop"),
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_stop_filled),
-                                contentDescription = stringResource(R.string.assistant_stop),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
+                        when (composerTrailing(busy, showSend)) {
+                            ComposerTrailing.STOP -> IconButton(
+                                onClick = onStop,
+                                enabled = canCancel,
+                                modifier = Modifier.testTag("assistant_stop"),
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_stop_filled),
+                                    contentDescription = stringResource(R.string.assistant_stop),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            // Same path as Enter/IME Send: slash highlight first, then the guarded submit.
+                            ComposerTrailing.SEND -> IconButton(onClick = enter, modifier = Modifier.testTag("assistant_send")) {
+                                Icon(
+                                    painterResource(R.drawable.ic_assistant_send),
+                                    contentDescription = stringResource(R.string.assistant_send),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            ComposerTrailing.NONE -> Unit
                         }
                     }
                 )
@@ -869,6 +880,7 @@ fun AssistantSettings(modifier: Modifier = Modifier, onNewsCategory: () -> Unit 
     val assistant = remember(context) { AssistantController(context, scope) }
     DisposableEffect(assistant) { onDispose { assistant.close() } }
     val homeButtonDescription = stringResource(R.string.assistant_show_home_button)
+    val sendButtonDescription = stringResource(R.string.assistant_show_send_button)
     var picking by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<AssistantModel?>(null) }
     fun gb(model: AssistantModel) = String.format(java.util.Locale.getDefault(), "%.1f", model.bytes / 1e9)
@@ -882,6 +894,11 @@ fun AssistantSettings(modifier: Modifier = Modifier, onNewsCategory: () -> Unit 
             Text(homeButtonDescription, Modifier.weight(1f))
             Switch(checked = assistant.homeButtonVisible, onCheckedChange = assistant::showHomeButton,
                 modifier = Modifier.testTag("assistant_show_home_button").semantics { contentDescription = homeButtonDescription })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(sendButtonDescription, Modifier.weight(1f))
+            Switch(checked = assistant.sendButtonVisible, onCheckedChange = assistant::showSendButton,
+                modifier = Modifier.testTag("assistant_show_send_button").semantics { contentDescription = sendButtonDescription })
         }
         TextButton(enabled = !assistant.busy, onClick = { picking = true },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("assistant_model_picker")) {
@@ -960,3 +977,8 @@ fun AssistantSettings(modifier: Modifier = Modifier, onNewsCategory: () -> Unit 
         )
     }
 }
+
+internal enum class ComposerTrailing { STOP, SEND, NONE }
+
+/** Busy always wins (Stop must stay reachable); otherwise the Send preference decides. */
+internal fun composerTrailing(busy: Boolean, showSend: Boolean) = if (busy) ComposerTrailing.STOP else if (showSend) ComposerTrailing.SEND else ComposerTrailing.NONE
