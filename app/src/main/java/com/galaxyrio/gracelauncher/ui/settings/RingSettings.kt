@@ -2,7 +2,9 @@
 
 package com.galaxyrio.gracelauncher.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +20,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -35,6 +43,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.galaxyrio.gracelauncher.R
 import com.galaxyrio.gracelauncher.data.media.MediaAccess
+import com.galaxyrio.gracelauncher.data.media.ringNotifications
 import com.galaxyrio.gracelauncher.platform.LockScreenAccessibilityService
 import com.galaxyrio.gracelauncher.ring.*
 import com.galaxyrio.gracelauncher.ui.LauncherActions
@@ -64,7 +73,6 @@ internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
     val cal = prefs.calibration
     val resolved = scene?.resolved(cal)
     val blocked = prefs.enabled && !(notificationAccess && accessibilityAccess)
-    val primary = MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxSize()) {
         SettingsScaffold(stringResource(R.string.ring_title), "settings_ring", onBack) { padding ->
             SettingsList(padding) {
@@ -102,19 +110,26 @@ internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
                         }
                     }
                 }
+                item { SettingsHeading(stringResource(R.string.ring_color_heading)) }
+                item {
+                    Column(Modifier.selectableGroup()) {
+                        for (color in RingColorMode.entries) {
+                            Row(Modifier.fillMaxWidth().selectable(prefs.colorMode == color, role = Role.RadioButton, onClick = { prefs.colorMode(color) })
+                                .padding(vertical = 8.dp).testTag("ring_color_${color.name.lowercase()}"), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(prefs.colorMode == color, onClick = null)
+                                Text(stringResource(if (color == RingColorMode.Color) R.string.ring_color_color else R.string.ring_color_white), Modifier.padding(start = 12.dp))
+                            }
+                        }
+                    }
+                }
                 item { SettingsHeading(stringResource(R.string.ring_calibration_heading)) }
                 if (scene != null && resolved != null) {
                     val w = scene.frame.naturalWidth.roundToInt(); val h = scene.frame.naturalHeight.roundToInt()
                     item { RingNumberRow(stringResource(R.string.ring_offset_x), resolved.offsetX, -w..w, "ring_x") { prefs.calibrate(cal.copy(offsetX = it)) } }
                     item { RingNumberRow(stringResource(R.string.ring_offset_y), resolved.offsetY, -h..h, "ring_y") { prefs.calibrate(cal.copy(offsetY = it)) } }
                     item {
-                        RingNumberRow(stringResource(R.string.ring_diameter), resolved.diameter, RingGeometry.MIN_DIAMETER..RingGeometry.MAX_DIAMETER, "ring_diameter") {
-                            prefs.calibrate(cal.copy(diameter = it, thickness = cal.thickness.coerceAtMost(RingGeometry.maxThickness(it))))
-                        }
-                    }
-                    item {
-                        RingNumberRow(stringResource(R.string.ring_thickness), resolved.thickness, RingGeometry.MIN_THICKNESS..RingGeometry.maxThickness(resolved.diameter), "ring_thickness") {
-                            prefs.calibrate(cal.copy(thickness = it))
+                        RingNumberRow(stringResource(R.string.ring_size), resolved.size, RingGeometry.MIN_SIZE..RingGeometry.MAX_SIZE, "ring_diameter") {
+                            prefs.calibrate(cal.copy(size = it))
                         }
                     }
                     item {
@@ -128,15 +143,51 @@ internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
                 }
             }
         }
-        // Local, non-interactive preview at the real position; it is part of this page only (no window/global overlay).
-        if (preview && scene != null) {
-            val placement = scene.place(cal)
-            Canvas(Modifier.fillMaxSize().testTag("ring_preview_canvas")) {
-                val d = density
-                val t = placement.thickness * d
-                drawCircle(primary, radius = (placement.outer * d - t) / 2f, center = Offset(placement.centerX * d, placement.centerY * d), style = Stroke(t))
+        // Local, static preview on black at the real position; it is part of this page only (no window/global overlay).
+        if (preview && scene != null) RingPreview(scene, cal, prefs.colorMode)
+    }
+    // Declared last so it outranks the parent navigation: Back closes only the preview, then behaves normally.
+    BackHandler(enabled = preview) { preview = false }
+}
+
+/** Static preview: black, then the row of current eligible symbols (labeled sample symbols when there are none) in the shared geometry. */
+@Composable
+private fun RingPreview(scene: RingScene, cal: RingCalibration, colorMode: RingColorMode) {
+    val context = LocalContext.current
+    val items by ringNotifications.items.collectAsState()
+    val sizeDp = scene.resolved(cal).size
+    val fit = RingGeometry.fitCount(scene.frame.width, sizeDp)
+    val real = remember(items, sizeDp, fit, colorMode) {
+        RingIconCache(context).resolve(items, (sizeDp * scene.density).roundToInt(), colorMode).filterNotNull().take(fit).map { it.asImageBitmap() }
+    }
+    // Sample symbols are platform glyphs run through the same colour policy as real icons (no accent/artwork -> cyan fallback).
+    val shown = real.ifEmpty { remember(sizeDp, fit, colorMode) { sampleSymbols(context, (sizeDp * scene.density).roundToInt(), colorMode).take(fit) } }
+    val row = scene.row(cal, shown.size)
+    Box(Modifier.fillMaxSize().background(Color.Black).testTag("ring_preview_canvas")) {
+        Canvas(Modifier.fillMaxSize()) {
+            val d = density
+            shown.forEachIndexed { i, image ->
+                val left = row.leftOf(i) * d; val size = row.size * d
+                drawImage(image, dstOffset = IntOffset(left.roundToInt(), (row.top * d).roundToInt()), dstSize = IntSize(size.roundToInt(), size.roundToInt()))
             }
         }
+        if (real.isEmpty()) Text(stringResource(R.string.ring_preview_sample), Modifier.align(Alignment.Center).padding(24.dp), color = Color.White,
+            style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** Three generic platform glyphs (chat, call, sync), White or tinted like real monochrome symbols; empty if a glyph is missing. */
+private fun sampleSymbols(context: Context, sizePx: Int, colorMode: RingColorMode): List<ImageBitmap> {
+    val px = sizePx.coerceIn(96, 256)
+    return listOf(android.R.drawable.stat_notify_chat, android.R.drawable.stat_sys_phone_call, android.R.drawable.stat_notify_sync).mapNotNull { id ->
+        runCatching {
+            val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+            ContextCompat.getDrawable(context, id)!!.mutate().apply { setBounds(0, 0, px, px); draw(AndroidCanvas(bitmap)) }
+            val pixels = IntArray(px * px).also { bitmap.getPixels(it, 0, px, 0, 0, px, px) }
+            if (colorMode == RingColorMode.White) return@runCatching Bitmap.createBitmap(ringWhitePixels(pixels), px, px, Bitmap.Config.ARGB_8888).asImageBitmap()
+            val tint = ringSymbolTint(pixels, 0) { null }
+            (if (tint == null) bitmap else Bitmap.createBitmap(ringTintPixels(pixels, tint), px, px, Bitmap.Config.ARGB_8888)).asImageBitmap()
+        }.getOrNull()
     }
 }
 

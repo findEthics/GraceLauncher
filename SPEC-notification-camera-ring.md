@@ -1,6 +1,15 @@
 # Spec: Native-AOD Notification Camera Ring — V1
 
-Status: implemented 2026-11-29 (1.2.21/29); automated JVM/lint/debug-build checks passed; on-device, OEM and visual verification pending.
+Status: implemented 2026-11-29 (1.2.21/29); **amended 2026-11-29 (notification symbols + native-AOD blackout)**: source implemented, automated JVM/lint/debug-build checks passed; on-device, OEM, compositor, visual and power verification pending.
+
+> **Amendment (supersedes the circle-only sections below).** The calibrated hollow circle is replaced by a centered horizontal row of notification-tray symbols over an **opaque black full-screen cover**. Where the text below says "ring", "circle", "Material primary", "thickness/inner opening", "transparent/no black background" or "notification required to show", read this amendment instead. All other safety/privacy/access constraints stay in force.
+> - **Cover:** while enabled, both accesses are granted, the device is noninteractive and the built-in display is `STATE_DOZE`/`STATE_DOZE_SUSPEND`, one full-screen `TYPE_ACCESSIBILITY_OVERLAY` paints alpha-255 black, **also with no notifications**. It masks (does not disable) the OEM AOD clock/charging/other graphics where composition permits. Never awake/OFF/unknown; removed on wake, disable, access loss or unbind. Not touchable/focusable; no wake/keep-awake/brightness override.
+> - **Symbols:** one per `(trusted profile, package)`, from its newest eligible notification's resource small icon (own-package resources only), else stock app artwork, else omitted. Newest first, one row, 12 dp gaps, as many as fit, no wrap/scroll/counts. Work/personal stay separate; stock profile badge where available.
+> - **Color (reference behavior, `zoff99/aod@ca42dde`, independently recreated):** colored symbols keep their pixels; monochrome symbols take a valid `Notification.color` (alpha >= 250, S >= .15, V >= .12), else the app artwork's dominant color, else cyan `#FF00E5FF`; HSV value raised to >= .55. No Material tint. **Amended (2026-11-29):** a persisted **Icon color** choice (Color/White, key `color_mode`, missing/invalid = **White**) selects this policy (Color) or the reference grayscale (White: `W = clamp(0.85*(.213R+.715G+.072B)+40)`, RGB=W, alpha kept, applied to raw symbol/badged artwork/samples, accent/dominant-color path bypassed). Reset keeps it.
+> - **Calibration:** the saved diameter is now each icon's **Icon size** (12–120 dp); X/Y offsets move the whole row's center; the unoffset row top is 8 dp below the chosen cutout (no cutout: top center, centre 24 dp down, 32 dp). No Thickness. Reset is geometry only.
+> - **Motion:** Breathing/Steady and the 2 s cycle apply to the icons only; the black cover never pulses. No frame loop with no icons, Steady or reduced motion.
+> - **Preview:** static, local, black, real eligible icons or labeled sample dots; stops when the page is not visible. System Back with Preview open closes only the preview (page stays); the next Back is normal.
+> - **Unchanged:** default off, existing two grants, eligibility/DND/summary/profile rules, event-driven revalidation (accepted limitation), RAM-only icon cache, no persistence of content.
 Module: `notification-camera-ring` in [capability map](CAPABILITY-MAP-assistant-and-notification-ring.md).
 
 ## Objective

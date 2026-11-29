@@ -9,10 +9,7 @@ import android.view.Display
 /** Default (built-in) display size, rotation and chosen cutout in dp; shared by the settings preview and the AOD overlay. */
 class RingScene(val frame: RingFrame, val cutout: DpRect?, val density: Float) {
     val defaults get() = RingGeometry.defaults(frame, cutout)
-    fun place(calibration: RingCalibration): RingPlacement {
-        val d = defaults
-        return RingGeometry.place(frame, d, RingGeometry.resolve(calibration, d, frame.naturalWidth, frame.naturalHeight))
-    }
+    fun row(calibration: RingCalibration, count: Int) = RingGeometry.place(frame, defaults, resolved(calibration), count)
     fun resolved(calibration: RingCalibration) = RingGeometry.resolve(calibration, defaults, frame.naturalWidth, frame.naturalHeight)
 
     companion object {

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.LauncherApps
+import android.graphics.drawable.Icon
 import android.media.session.MediaSession
 import android.os.Build
 import android.os.Process
@@ -21,6 +22,7 @@ import com.galaxyrio.gracelauncher.ring.RingNotificationMeta
 import com.galaxyrio.gracelauncher.ring.RING_PROFILE_ACTIONS
 import com.galaxyrio.gracelauncher.ring.RingNotificationStore
 import com.galaxyrio.gracelauncher.ring.ringRankingAllowed
+import com.galaxyrio.gracelauncher.ring.ringTrustedIcon
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -84,6 +86,9 @@ private fun ringMeta(sbn: StatusBarNotification): RingNotificationMeta<UserHandl
         ongoing = n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0,
         media = n.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) != false, // unreadable extras fail closed
         secret = n.visibility == Notification.VISIBILITY_SECRET,
+        postTime = sbn.postTime,
+        icon = runCatching { n.smallIcon?.takeIf { it.type == Icon.TYPE_RESOURCE }?.let { ringTrustedIcon(sbn.packageName, it.resPackage, it.resId) } }.getOrNull(),
+        accent = n.color,
     )
 }
 
