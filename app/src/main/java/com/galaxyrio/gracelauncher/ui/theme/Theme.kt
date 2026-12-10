@@ -1,6 +1,9 @@
 package com.galaxyrio.gracelauncher.ui.theme
 
 import android.os.Build
+import android.content.Context
+import android.content.res.Configuration
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.LocalTonalElevationEnabled
@@ -15,7 +18,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
-import com.materialkolor.rememberDynamicColorScheme
+import com.materialkolor.dynamicColorScheme
+import com.galaxyrio.gracelauncher.data.LauncherSettings
+import com.galaxyrio.gracelauncher.data.ThemeMode
 
 val Ink = Color(0xFF071A19)
 val DeepTeal = Color(0xFF123B37)
@@ -59,6 +64,30 @@ private val LightColorScheme = lightColorScheme(
     onSurface = Ink,
 )
 
+internal fun launcherDarkTheme(mode: ThemeMode, systemDark: Boolean) = when (mode) {
+    ThemeMode.System -> systemDark
+    ThemeMode.Light -> false
+    ThemeMode.Dark -> true
+}
+
+/** The same Material roles for Compose and on-demand AOD evaluation; AMOLED does not change primary. */
+internal fun launcherColorScheme(context: Context, darkTheme: Boolean, dynamicColor: Boolean, seedColor: Color?): ColorScheme = when {
+    dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    seedColor != null -> dynamicColorScheme(
+        seedColor = seedColor, isDark = darkTheme, style = PaletteStyle.TonalSpot,
+        specVersion = ColorSpec.SpecVersion.SPEC_2025,
+    )
+    darkTheme -> DarkColorScheme
+    else -> LightColorScheme
+}
+
+internal fun launcherColorScheme(context: Context, settings: LauncherSettings): ColorScheme = launcherColorScheme(
+    context,
+    launcherDarkTheme(settings.darkMode, context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES),
+    settings.useDynamicColors, Color(settings.themeColor),
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun GraceLauncherTheme(
@@ -69,20 +98,11 @@ fun GraceLauncherTheme(
     amoledMode: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        seedColor != null -> rememberDynamicColorScheme(
-            seedColor = seedColor,
-            isDark = darkTheme,
-            style = PaletteStyle.TonalSpot,
-            specVersion = ColorSpec.SpecVersion.SPEC_2025,
-        )
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
+    val context = LocalContext.current
+    // Dynamic resources are read during recomposition, as before; seeded palettes only depend on these inputs.
+    val colorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        launcherColorScheme(context, darkTheme, dynamicColor, seedColor)
+    else remember(context, darkTheme, dynamicColor, seedColor) { launcherColorScheme(context, darkTheme, dynamicColor, seedColor) }
 
     val trueBlack = darkTheme && amoledMode
     // Keep raised cards and accent colors distinct while making page and sheet

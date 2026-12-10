@@ -14,6 +14,7 @@ import org.json.JSONArray
  */
 class LauncherSettingsRepository(private val database: LauncherDatabase) {
     private val dao = database.settingsDao()
+    internal suspend fun readSettings(): LauncherSettings = dao.readSettings()?.toSettings() ?: LauncherSettings()
 
     val snapshots: Flow<LauncherStorageSnapshot> = combine(
         dao.observeSettings(),

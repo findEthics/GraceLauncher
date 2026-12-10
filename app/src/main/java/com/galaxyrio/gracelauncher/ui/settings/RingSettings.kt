@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalConfiguration
@@ -155,13 +156,18 @@ internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
 private fun RingPreview(scene: RingScene, cal: RingCalibration, colorMode: RingColorMode) {
     val context = LocalContext.current
     val items by ringNotifications.items.collectAsState()
+    val iconCache = remember(context) { RingIconCache(context) }
+    DisposableEffect(iconCache) { onDispose { iconCache.clear() } }
+    val accent = MaterialTheme.colorScheme.primary.toArgb()
     val sizeDp = scene.resolved(cal).size
     val fit = RingGeometry.fitCount(scene.frame.width, sizeDp)
-    val real = remember(items, sizeDp, fit, colorMode) {
-        RingIconCache(context).resolve(items, (sizeDp * scene.density).roundToInt(), colorMode).filterNotNull().take(fit).map { it.asImageBitmap() }
+    val real = remember(iconCache, items, sizeDp, scene.density, fit, colorMode, accent) {
+        iconCache.prepare(items, (sizeDp * scene.density).roundToInt(), colorMode).render { accent }.filterNotNull().take(fit).map { it.asImageBitmap() }
     }
-    // Sample symbols are platform glyphs run through the same colour policy as real icons (no accent/artwork -> cyan fallback).
-    val shown = real.ifEmpty { remember(sizeDp, fit, colorMode) { sampleSymbols(context, (sizeDp * scene.density).roundToInt(), colorMode).take(fit) } }
+    // With no stock/notification color, generic samples use exactly the current Material primary too.
+    val shown = if (real.isEmpty()) remember(context, sizeDp, scene.density, fit, colorMode, accent) {
+        sampleSymbols(context, (sizeDp * scene.density).roundToInt(), colorMode, accent).take(fit)
+    } else real
     val row = scene.row(cal, shown.size)
     Box(Modifier.fillMaxSize().background(Color.Black).testTag("ring_preview_canvas")) {
         Canvas(Modifier.fillMaxSize()) {
@@ -177,16 +183,22 @@ private fun RingPreview(scene: RingScene, cal: RingCalibration, colorMode: RingC
 }
 
 /** Three generic platform glyphs (chat, call, sync), White or tinted like real monochrome symbols; empty if a glyph is missing. */
-private fun sampleSymbols(context: Context, sizePx: Int, colorMode: RingColorMode): List<ImageBitmap> {
+private fun sampleSymbols(context: Context, sizePx: Int, colorMode: RingColorMode, accent: Int): List<ImageBitmap> {
     val px = sizePx.coerceIn(96, 256)
     return listOf(android.R.drawable.stat_notify_chat, android.R.drawable.stat_sys_phone_call, android.R.drawable.stat_notify_sync).mapNotNull { id ->
         runCatching {
-            val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
-            ContextCompat.getDrawable(context, id)!!.mutate().apply { setBounds(0, 0, px, px); draw(AndroidCanvas(bitmap)) }
-            val pixels = IntArray(px * px).also { bitmap.getPixels(it, 0, px, 0, 0, px, px) }
-            if (colorMode == RingColorMode.White) return@runCatching Bitmap.createBitmap(ringWhitePixels(pixels), px, px, Bitmap.Config.ARGB_8888).asImageBitmap()
-            val tint = ringSymbolTint(pixels, 0) { null }
-            (if (tint == null) bitmap else Bitmap.createBitmap(ringTintPixels(pixels, tint), px, px, Bitmap.Config.ARGB_8888)).asImageBitmap()
+            val pixels = runCatching glyph@ {
+                val drawable = ContextCompat.getDrawable(context, id) ?: return@glyph null
+                val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+                try {
+                    drawable.mutate().apply { setBounds(0, 0, px, px); draw(AndroidCanvas(bitmap)) }
+                    IntArray(px * px).also { bitmap.getPixels(it, 0, px, 0, 0, px, px) }
+                } finally { bitmap.recycle() }
+            }.getOrNull()
+            if (colorMode == RingColorMode.White) return@runCatching pixels?.let {
+                Bitmap.createBitmap(ringWhitePixels(it), px, px, Bitmap.Config.ARGB_8888).asImageBitmap()
+            }
+            Bitmap.createBitmap(ringColorPixels(pixels, px, accent), px, px, Bitmap.Config.ARGB_8888).asImageBitmap()
         }.getOrNull()
     }
 }

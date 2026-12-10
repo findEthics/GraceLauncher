@@ -26,13 +26,19 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import androidx.compose.ui.graphics.toArgb
+import com.galaxyrio.gracelauncher.data.LauncherDatabase
+import com.galaxyrio.gracelauncher.data.LauncherSettingsRepository
+import com.galaxyrio.gracelauncher.ui.theme.launcherColorScheme
 import com.galaxyrio.gracelauncher.data.media.MediaAccess
 import com.galaxyrio.gracelauncher.data.media.ringNotifications
 import com.galaxyrio.gracelauncher.platform.LockScreenAccessibilityService
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlin.math.roundToInt
@@ -91,19 +97,25 @@ class RingOverlay(private val service: AccessibilityService) {
     private fun evaluate() {
         if (evaluating) { reevaluate = true; return }
         evaluating = true
-        try { do { reevaluate = false; evaluateOnce() } while (reevaluate && !stopped) } finally { evaluating = false }
+        scope.launch {
+            try { do { reevaluate = false; evaluateOnce() } while (reevaluate && !stopped) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { hide() } // A settings/provider read failure must not crash the accessibility service.
+            finally { evaluating = false }
+        }
     }
 
-    private fun evaluateOnce() {
+    private suspend fun evaluateOnce() {
         if (stopped) return
         val display = displays.getDisplay(Display.DEFAULT_DISPLAY)
+        val access = prefs.enabled && LockScreenAccessibilityService.isEnabled(context) && MediaAccess.isGranted(context)
         val mask = display != null && ringMaskShouldShow(
             enabled = prefs.enabled,
-            accessibilityGranted = LockScreenAccessibilityService.isEnabled(context),
-            notificationAccess = MediaAccess.isGranted(context),
+            accessibilityGranted = access,
+            notificationAccess = access,
             interactive = power?.isInteractive != false, displayState = display.state,
         )
-        if (!mask) { hide(); return }
+        if (!mask) { hide(); if (!access) icons.clear(); return }
         val scene = RingScene.read(context) ?: run { hide(); return }
         // The cached list may be stale (profile quiet/lock/removal has no callback); use a fresh profile/identity re-read.
         val items = ringNotifications.revalidate()
@@ -111,7 +123,16 @@ class RingOverlay(private val service: AccessibilityService) {
         val sizePx = (size * scene.density).roundToInt()
         val fit = RingGeometry.fitCount(scene.frame.width, size)
         // Newest first; unresolvable icons are skipped so the row holds the newest resolvable ones that fit.
-        val bitmaps = icons.resolve(items, sizePx, prefs.colorMode).filterNotNull().take(fit)
+        val prepared = icons.prepare(items, sizePx, prefs.colorMode)
+        // No observer or wake request: read current settings/wallpaper only when this evaluation needs primary.
+        val accent = if (prepared.needsTheme) {
+            val settings = LauncherSettingsRepository(LauncherDatabase.getInstance(context)).readSettings()
+            launcherColorScheme(context, settings).primary.toArgb()
+        } else 0
+        // A grant/profile/screen event during the suspending read must revalidate before showing private glyphs.
+        if (stopped || reevaluate) return
+        if (prepared.needsTheme && ringNotifications.revalidate() != items) { reevaluate = true; return }
+        val bitmaps = prepared.render { accent }.filterNotNull().take(fit)
         show(scene.row(prefs.calibration, bitmaps.size), scene.density, bitmaps)
     }
 
@@ -139,7 +160,7 @@ class RingOverlay(private val service: AccessibilityService) {
     }
 
     private fun hide() {
-        icons.clear() // no overlay (or required access lost) means no cached private icons, even when no view exists
+        icons.clearRendered() // Discard private glyphs; color-only stock results survive ordinary AOD sessions.
         val current = view ?: return
         view = null
         current.stop()
@@ -150,6 +171,7 @@ class RingOverlay(private val service: AccessibilityService) {
         if (stopped) return
         stopped = true
         hide()
+        icons.clear()
         prefs.onChanged = null; prefs.close()
         displays.unregisterDisplayListener(displayListener)
         runCatching { context.unregisterReceiver(screenReceiver) }

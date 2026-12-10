@@ -9,17 +9,6 @@ class RingColorTest {
     private val red = 0xFFFF0000.toInt()
     private fun ch(c: Int, shift: Int) = (c shr shift) and 0xFF
 
-    @Test fun coloredSymbolIsDetectedFromEveryThirdOpaqueSample() {
-        assertTrue(ringSymbolIsColored(intArrayOf(red)))
-        assertFalse(ringSymbolIsColored(intArrayOf(white, white, white)))
-        assertFalse(ringSymbolIsColored(intArrayOf(white, red, red))) // indexes 1,2 are not sampled
-        assertTrue(ringSymbolIsColored(intArrayOf(white, red, red, red)))
-        assertFalse(ringSymbolIsColored(intArrayOf(0x00FF0000))) // alpha < 128 ignored
-        assertFalse(ringSymbolIsColored(intArrayOf(0x7FFF0000)))
-        assertTrue(ringSymbolIsColored(intArrayOf(0x80FF0000.toInt())))
-        assertFalse(ringSymbolIsColored(intArrayOf(0xFFEBFFFF.toInt()))) // saturation 0.078 <= 0.12
-    }
-
     @Test fun accentMustBeOpaqueSaturatedAndNotNearBlack() {
         assertTrue(ringAccentValid(red))
         assertFalse(ringAccentValid(0xF0FF0000.toInt())) // alpha < 250
@@ -31,43 +20,53 @@ class RingColorTest {
     }
 
     @Test fun dominantColorUsesTheHeaviestHueBucketAndEnhancesIt() {
-        val c = ringDominantColor(IntArray(8) { 0xFF336699.toInt() })
+        val c = ringDominantColor(IntArray(8) { 0xFF336699.toInt() })!!
         assertEquals(13f, ch(c, 16).toFloat(), 3f); assertEquals(107f, ch(c, 8).toFloat(), 3f); assertEquals(201f, ch(c, 0).toFloat(), 3f)
         assertEquals(0xFF, c ushr 24)
-        // 5 bright reds (weight ~.88 each) lose to 20 mid greens (weight ~.5 each); pure red is too bright (v > .97) to count
+        // Hue buckets still choose the heaviest usable color, including fully bright pixels.
         val mixed = IntArray(5) { 0xFFE00000.toInt() } + IntArray(20) { 0xFF008000.toInt() }
-        assertEquals(RING_CYAN, ringDominantColor(IntArray(5) { red }))
-        assertTrue(ch(ringDominantColor(mixed), 8) > ch(ringDominantColor(mixed), 16))
+        assertEquals(red, ringDominantColor(IntArray(5) { red }))
+        assertTrue(ch(ringDominantColor(mixed)!!, 8) > ch(ringDominantColor(mixed)!!, 16))
     }
 
-    @Test fun dominantColorFallsBackToCyanWithoutAQualifyingPixel() {
-        assertEquals(RING_CYAN, ringDominantColor(IntArray(0)))
-        assertEquals(RING_CYAN, ringDominantColor(intArrayOf(0xFF808080.toInt(), 0xFF050505.toInt(), 0xFFFF8080.toInt(), 0x40FF0000.toInt(), 0xFF2A2020.toInt())))
-        assertEquals(0xFF00E5FF.toInt(), RING_CYAN)
+    @Test fun neutralTransparentAndDarkArtworkHasNoUsableColor() {
+        assertNull(ringDominantColor(IntArray(0)))
+        assertNull(ringDominantColor(intArrayOf(white, 0xFF808080.toInt(), 0xFF050505.toInt(), 0x40FF0000, 0xFF2A2020.toInt())))
     }
 
-    @Test fun monochromeSymbolUsesValidAccentWithAValueFloor() {
-        val tint = ringSymbolTint(intArrayOf(white, white, white), 0xFF102030.toInt()) { error("artwork not needed") }!!
-        assertEquals(140f, ch(tint, 0).toFloat(), 2f); assertEquals(47f, ch(tint, 16).toFloat(), 2f)
-        val bright = ringSymbolTint(intArrayOf(white), 0xFFFF0000.toInt()) { null }
-        assertEquals(red, bright)
+    @Test fun stockColorWinsEvenOverValidNotificationAccent() {
+        assertEquals(RingTint(red, false), ringSymbolTint(red, 0xFF00FF00.toInt()))
     }
 
-    @Test fun coloredSymbolKeepsItsOwnColors() {
-        assertNull(ringSymbolTint(intArrayOf(red), 0xFF00FF00.toInt()) { error("not needed") })
+    @Test fun absentStockUsesValidAccentWithExistingVisibilityFloor() {
+        val tint = ringSymbolTint(null, 0xFF102030.toInt())!!
+        assertFalse(tint.fromTheme)
+        assertEquals(140f, ch(tint.color, 0).toFloat(), 2f)
+        assertEquals(red, ringSymbolTint(null, red)!!.color)
     }
 
-    @Test fun invalidAccentUsesArtworkDominantColorElseCyan() {
-        val artwork = IntArray(4) { 0xFF0000C8.toInt() }
-        val tint = ringSymbolTint(intArrayOf(white), 0, { artwork })!!
-        assertNotEquals(RING_CYAN, tint); assertTrue(ch(tint, 0) > ch(tint, 16))
-        assertEquals(RING_CYAN, ringSymbolTint(intArrayOf(white), 0) { null })
-        assertEquals(RING_CYAN, ringSymbolTint(intArrayOf(white), 0) { IntArray(3) { 0xFF808080.toInt() } })
+    @Test fun invalidNotificationAccentsRequireTheExactThemeFallback() {
+        for (accent in listOf(0, white, 0xFF050000.toInt(), 0x40FF0000)) {
+            assertNull(ringSymbolTint(null, accent))
+        }
     }
 
     @Test fun tintReplacesRgbAndKeepsGlyphAlpha() {
         assertArrayEquals(intArrayOf(0x80123456.toInt(), 0x00123456, 0xFF123456.toInt()),
             ringTintPixels(intArrayOf(0x80FFFFFF.toInt(), 0x00000000, 0xFF000000.toInt()), 0xFF123456.toInt()))
+    }
+
+    @Test fun coloredGlyphIsRecoloredWithoutChangingAnyAlpha() {
+        assertArrayEquals(intArrayOf(0x800000FF.toInt(), 0x000000FF, 0xFF0000FF.toInt()),
+            ringColorPixels(intArrayOf(0x80FF0000.toInt(), 0, 0xFF00FF00.toInt()), 1, 0xFF0000FF.toInt()))
+    }
+
+    @Test fun absentGlyphBecomesACompactTintedDot() {
+        val dot = ringColorPixels(null, 96, red)
+        assertEquals(96 * 96, dot.size)
+        assertEquals(0, dot.first() ushr 24)
+        assertEquals(red, dot[48 * 96 + 48])
+        assertTrue(dot.count { it ushr 24 > 0 } in 300..600)
     }
 
     @Test fun valueFloorOnlyRaises() {

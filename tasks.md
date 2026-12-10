@@ -1,5 +1,12 @@
 # Tasks
 
+## 2026-12-10 AOD notification icon color — integrated verification (debug)
+- Approved spec/plan implemented in the integrated worktree. Reused the worker's focused RED/GREEN evidence (**31/31 focused tests**); did not rerun focused checks.
+- JDK 21.0.12.1, `ANDROID_USER_HOME=/Users/susuresh/.android`: `bash ./gradlew :app:testDebugUnitTest` PASS (**820/820**, 95 XML reports, 0 failures/errors/skips); `bash ./gradlew :app:lintDebug` PASS (0 errors, 908 warnings, 3 hints); `bash ./gradlew :app:assembleDebug` PASS. Debug APK `app/build/outputs/apk/debug/app-debug.apk`, 100,702,096 B, SHA-256 `5da9c1dac8a65d02ed4dcb1df9c593b13677bab7a5a3ffd518a5d3237c0e377c`.
+- Lint changed-line check: `RingSettings.kt:192` has a non-blocking `UseKtx` suggestion (`Bitmap.createBitmap`). Touched-file findings on unchanged lines: `RingIcons.kt:59` `UseKtx`; `RingOverlay.kt:188` `ViewConstructor`. Scoped whitespace checks PASS.
+- Code review: stock color → valid notification accent → shared Material `primary`; glyph RGB tint preserves alpha, unavailable Color glyphs use a dot, White path unchanged. Live/preview share the renderer. `RingView.onDraw` draws prepared bitmaps only; live theme fallback is reread only on an existing evaluation. Stock colors only are cached per profile/package in a 64-entry LRU (including absence); cache clears on access loss/disable when evaluated and owner disposal, rendered entries clear on hide. No package/profile invalidation callback exists, so stock-color changes may remain stale until eviction/disposal.
+- No source edits, device/release build or installation. Actual wallpaper pickup, live/preview visuals, work-profile visuals, OEM AOD and power behavior remain unverified on-device. Existing Web-diagnostics hunk preserved. Full evidence: `app/build/reports/aod-icon-color/summary.md` (ignored).
+
 ## 2026-12-10 Release 1.2.23/31 — signed artifact only, no device contact
 - Source commit `177c440d84bae6121ed6475bc300c4b19dadbc31` (`Update Home indicators and assistant commands for 1.2.23`); app/Gradle build inputs clean against HEAD before/after build. Unrelated dirty docs/tools and the existing Web-diagnostics hunk preserved; no staging/commit/push.
 - APK `app/build/reports/release-1.2.23/GraceLauncher-1.2.23-signed.apk`, **60,052,678 B**, SHA-256 `b25b9d4ca1ebd8d1558723298c8fad89efcead912152dccbcb8cb3c1e56329dd`; cert `7c928de3824f4c6d91056d5e5615c5cb5414fece82643c0930c0ca600f583a0b` (existing protected alias).

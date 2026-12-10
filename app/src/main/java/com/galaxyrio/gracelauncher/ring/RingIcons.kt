@@ -10,43 +10,41 @@ import android.os.UserHandle
 
 /**
  * Resolves one tray symbol per [RingItem] into a small bitmap (RAM only, rebuilt per eligible set, never per frame).
- * Stock icons only (no customized launcher artwork, no URI/file/network loading); any failure omits that icon.
+ * Stock icons only (no customized launcher artwork, no URI/file/network loading).
  * shortcut: runs on the caller's (main) thread with a <=256 px raster, upgrade to a background loader if icon sets grow.
  */
-class RingIconCache(private val context: Context) {
-    private data class Key(val user: UserHandle, val pkg: String, val resId: Int?, val accent: Int, val colorMode: RingColorMode)
-    private var cache = HashMap<Key, Bitmap?>()
+internal class RingIconCache(private val context: Context) {
+    private val cache = RingIndicatorCache<UserHandle, Bitmap>(
+        stock = { item ->
+            artwork(item, false)?.let { drawable ->
+                val sample = raster(drawable, MIN_WORK)
+                try { ringDominantColor(pixels(sample)) } finally { sample.recycle() }
+            }
+        },
+        glyph = { item, size -> symbol(item)?.let { drawable ->
+            val sample = raster(drawable, size)
+            try { pixels(sample) } finally { sample.recycle() }
+        } },
+        white = { item, size -> runCatching {
+            val raw = symbol(item) ?: artwork(item, true) ?: return@runCatching null
+            white(raster(raw, size))
+        }.getOrNull() },
+        bitmap = ::bitmapOf,
+    )
 
-    /** Bitmaps for [items] in order (null = unresolvable); entries for items no longer present are evicted. */
-    fun resolve(items: List<RingItem<UserHandle>>, sizePx: Int, colorMode: RingColorMode): List<Bitmap?> {
-        val work = sizePx.coerceIn(MIN_WORK, MAX_WORK)
-        val next = HashMap<Key, Bitmap?>()
-        val out = items.map { item ->
-            val key = Key(item.user, item.packageName, item.icon?.resId, item.accent, colorMode)
-            next.getOrPut(key) { if (cache.containsKey(key)) cache[key] else runCatching { load(item, work, colorMode) }.getOrNull() }
-        }
-        cache = next
-        return out
-    }
+    /** Only pass eligible, freshly profile-validated notification items. */
+    fun prepare(items: List<RingItem<UserHandle>>, sizePx: Int, colorMode: RingColorMode) =
+        cache.prepare(items, sizePx.coerceIn(MIN_WORK, MAX_WORK), colorMode)
 
-    fun clear() { cache = HashMap() }
+    fun clearRendered() = cache.clearRendered()
+    fun clear() = cache.clear()
 
-    private fun load(item: RingItem<UserHandle>, work: Int, colorMode: RingColorMode): Bitmap? {
-        // shortcut: a work-profile notification's resource cannot be loaded without cross-user permission, so it uses its badged app artwork.
+    private fun symbol(item: RingItem<UserHandle>): Drawable? {
+        // Cross-user resources need permission we do not request; Color uses a dot, White keeps badged artwork.
         val own = item.user == Process.myUserHandle()
-        val symbol = if (own) item.icon?.let { icon ->
+        return if (own) item.icon?.let { icon ->
             runCatching { context.createPackageContext(icon.packageName, 0).getDrawable(icon.resId) }.getOrNull()
         } else null
-        if (colorMode == RingColorMode.White) { // raw symbol or badged artwork, no accent/dominant-color work
-            val raw = symbol ?: artwork(item, true) ?: return null
-            return white(raster(raw, work))
-        }
-        if (symbol != null) {
-            val pixels = pixels(raster(symbol, work))
-            val tint = ringSymbolTint(pixels, item.accent) { artwork(item, false)?.let { pixels(raster(it, MIN_WORK)) } }
-            return if (tint == null) raster(symbol, work) else bitmapOf(ringTintPixels(pixels, tint), work)
-        }
-        return artwork(item, true)?.let { raster(it, work) }
     }
 
     /** Stock app artwork; badged for non-owner profiles when [badged]. */
