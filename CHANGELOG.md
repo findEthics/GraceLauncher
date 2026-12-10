@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.25
+
+- Added Ask Grace attachments for PDF, DOCX, images, plain text, and Markdown, including Android sharing.
+- Added on-device English OCR for scanned PDFs. Send with a blank prompt summarizes a prepared PDF; typed prompts ask questions about it.
+- Kept attachment controls compact while preserving the existing Send and keyboard actions.
+
 ## 1.2.10
 
 - Added an optional Health chat source that answers questions about your steps, sleep, resting heart rate and weight trends from your personal health dashboard, with answers generated on-device.

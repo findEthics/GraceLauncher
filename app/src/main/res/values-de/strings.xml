@@ -456,6 +456,24 @@
     <string name="memory_sync_result_local_only">Nur lokal: oben ein Health-Token speichern, um zu synchronisieren.</string>
     <string name="memory_help_title">So nutzt du das Gedächtnis</string>
     <string name="assistant_help_title">So nutzt du den Assistenten</string>
+    <!-- Assistant composer attachments -->
+    <string name="assistant_add_attachment">Anhang hinzufügen</string>
+    <string name="assistant_remove_attachment">Anhang entfernen</string>
+    <string name="assistant_attachment_type_image">Bild</string>
+    <string name="assistant_attachment_type_document">Dokument</string>
+    <string name="assistant_attachment_type_pdf">PDF-Dokument</string>
+    <string name="assistant_attachment_name_fallback">Anhang</string>
+    <string name="assistant_attachment_processing">Anhang wird hinzugefügt…</string>
+    <string name="assistant_attachment_unsupported">Dieser Dateityp wird nicht unterstützt. Wähle JPEG, PNG, WebP, TXT, Markdown, DOCX oder PDF unter Android 15 oder höher.</string>
+    <string name="assistant_attachment_pdf_android_15">PDF-Anhänge erfordern Android 15 oder höher.</string>
+    <string name="assistant_attachment_failed">Diese Datei konnte nicht hinzugefügt werden. Der vorherige Anhang bleibt erhalten.</string>
+    <string name="assistant_attachment_page_range_hint">Erforderlich: Wähle bis zu %2$d Seiten von 1–%1$d aus. Beide Seitenzahlen sind eingeschlossen.</string>
+    <string name="assistant_attachment_page_from">Erste Seite</string>
+    <string name="assistant_attachment_page_through">Bis einschließlich Seite</string>
+    <string name="assistant_attachment_summary_request">Fasse die ausgewählten PDF-Seiten zusammen.</string>
+    <string name="assistant_attachment_summary_budget_pages">Die ausgewählten Seiten %1$d–%2$d von %3$d wurden extrahiert (Seiten %4$s). Es wurden keine Seiten an das Modell gesendet.</string>
+    <string name="assistant_attachment_summary_budget_range">Die ausgewählten PDF-Seiten überschreiten den lokalen Kontext. Wähle einen kleineren Seitenbereich. Frage und PDF bleiben erhalten; es wurde keine Antwort erstellt.</string>
+    <string name="assistant_attachment_summary_budget_document">Diese PDF-Seite überschreitet den lokalen Kontext. Verwende ein kleineres PDF. Frage und PDF bleiben erhalten; es wurde keine Antwort erstellt.</string>
     <string name="magic_help_title">So nutzt du Tastaturbefehle</string>
     <string name="memory_help_collapse">Ausblenden</string>
     <string name="memory_help_body">• Speichern: /remember TEXT (Chip „Im Gedächtnis speichern“)\n• Abrufen: /recall TEXT, oder nur /recall für die neuesten 10 (Chip „Aus Gedächtnis abrufen“)\n• Vergessen: /forget TEXT oder Nummer; weiches Löschen, Verlauf bleibt (Chip „Aus Gedächtnis vergessen“)\n• Endgültig löschen: /purge TEXT oder Nummer; dauerhaft, mit Rückfrage (Chip „Endgültig aus Gedächtnis löschen“)\n• Verlauf: /history N, N = Notiznummer aus der Liste oben\n• Tippe / im Chat für die Befehlsliste; /web, /wikipedia und /health wählen eine Quelle.\n• Nur lokal, bis oben ein Health-Token gespeichert ist; dann werden Notizen synchronisiert, oder tippe auf „Gedächtnis jetzt synchronisieren“.\n• Datenschutz: Das Gedächtnis wird nie in Web- oder Wikipedia-Tool-Aufrufe gesendet.</string>
@@ -521,6 +539,7 @@
     <!-- Ask Grace (Teilen / Textauswahl) -->
     <string name="ask_grace">Grace fragen</string>
     <string name="ask_grace_disabled">Aktiviere den Offline-Assistenten in den Grace-Einstellungen</string>
+    <string name="ask_grace_attachment_unavailable">Grace kann diesen Anhang nicht verwenden. Wähle eine unterstützte Datei.</string>
     <string name="ask_grace_summarize">Zusammenfassen</string>
     <string name="ask_grace_explain">Erklären</string>
     <string name="ask_grace_translate">Übersetzen (Englisch)</string>

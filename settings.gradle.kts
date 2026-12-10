@@ -15,6 +15,17 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "tesseract4androidJitPack"
+                    url = uri("https://jitpack.io")
+                }
+            }
+            filter {
+                includeGroup("cz.adaptech.tesseract4android")
+            }
+        }
         mavenCentral()
     }
 }

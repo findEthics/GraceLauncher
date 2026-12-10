@@ -614,6 +614,23 @@
     <string name="assistant_message">Message</string>
     <string name="assistant_stop">Stop</string>
     <string name="assistant_send">Send</string>
+    <string name="assistant_add_attachment">Add attachment</string>
+    <string name="assistant_remove_attachment">Remove attachment</string>
+    <string name="assistant_attachment_type_image">Image</string>
+    <string name="assistant_attachment_type_document">Document</string>
+    <string name="assistant_attachment_type_pdf">PDF document</string>
+    <string name="assistant_attachment_name_fallback">Attachment</string>
+    <string name="assistant_attachment_processing">Adding attachment…</string>
+    <string name="assistant_attachment_unsupported">This file type isn’t supported. Choose JPEG, PNG, WebP, TXT, Markdown, DOCX, or PDF on Android 15 or later.</string>
+    <string name="assistant_attachment_pdf_android_15">PDF attachments require Android 15 or later.</string>
+    <string name="assistant_attachment_failed">Couldn’t add this file. Your previous attachment was kept.</string>
+    <string name="assistant_attachment_page_range_hint">Required: choose up to %2$d pages from 1–%1$d. Both page numbers are included.</string>
+    <string name="assistant_attachment_page_from">First page</string>
+    <string name="assistant_attachment_page_through">Through page</string>
+    <string name="assistant_attachment_summary_request">Summarize the selected PDF pages.</string>
+    <string name="assistant_attachment_summary_budget_pages">Selected pages %1$d–%2$d of %3$d were extracted (pages %4$s). No pages were sent to the model.</string>
+    <string name="assistant_attachment_summary_budget_range">The selected PDF pages exceed the local context limit. Choose a narrower page range. Your question and PDF are kept; no answer was generated.</string>
+    <string name="assistant_attachment_summary_budget_document">This PDF page exceeds the local context limit. Use a smaller PDF. Your question and PDF are kept; no answer was generated.</string>
     <string name="assistant_show_send_button">Show send button</string>
     <string name="assistant_action_result">Action result</string>
     <string name="assistant_processing">...</string>
@@ -805,6 +822,7 @@
     <!-- Ask Grace (share / text-selection target) -->
     <string name="ask_grace">Ask Grace</string>
     <string name="ask_grace_disabled">Turn on the offline assistant in Grace settings</string>
+    <string name="ask_grace_attachment_unavailable">Ask Grace can’t use this attachment. Choose one supported file.</string>
     <string name="ask_grace_summarize">Summarize</string>
     <string name="ask_grace_explain">Explain</string>
     <string name="ask_grace_translate">Translate (English)</string>

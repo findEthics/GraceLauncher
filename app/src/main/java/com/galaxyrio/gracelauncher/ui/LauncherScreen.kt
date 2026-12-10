@@ -11,6 +11,7 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.UserHandle
 import android.provider.CalendarContract
 import android.provider.Settings
@@ -54,6 +55,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -143,6 +145,12 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import com.galaxyrio.gracelauncher.assistant.AttachmentComposerBridge
+import com.galaxyrio.gracelauncher.assistant.AttachmentComposerUiState
+import com.galaxyrio.gracelauncher.assistant.AttachmentIntake
+import com.galaxyrio.gracelauncher.assistant.attachmentAnswerInput
+import com.galaxyrio.gracelauncher.assistant.inspectPdfPageCount as inspectPdfPageCountWithApi
 
 @Composable
 fun LauncherRoute(
@@ -526,6 +534,50 @@ internal fun LauncherScreen(
     magic: com.galaxyrio.gracelauncher.magic.MagicController? = null,
 ) {
     if (assistant != null) com.galaxyrio.gracelauncher.assistant.AssistantLifecycle(assistant)
+    val context = LocalContext.current
+    val applicationContext = context.applicationContext
+    val activity = context as? MainActivity
+    val attachmentScope = rememberCoroutineScope()
+    val attachmentFallback = stringResource(R.string.assistant_attachment_name_fallback)
+    val attachmentBridge = remember(assistant, applicationContext, attachmentScope, attachmentFallback) {
+        assistant?.let { controller ->
+            AttachmentComposerBridge(
+                intake = AttachmentIntake(applicationContext),
+                scope = attachmentScope,
+                fallbackDisplayName = attachmentFallback,
+                makeInput = { staged, displayName, selected, release ->
+                    attachmentAnswerInput(applicationContext, staged, displayName, selected, release)
+                },
+                attach = controller::stageAttachment,
+                removeAttached = controller::removeAttachment,
+                inspectPdfPageCount = { staged ->
+                    if (Build.VERSION.SDK_INT < 35) null
+                    else ParcelFileDescriptor.open(staged.file, ParcelFileDescriptor.MODE_READ_ONLY).use {
+                        inspectPdfPageCountWithApi(applicationContext, it)
+                    }
+                },
+                canStage = { controller.enabled && !controller.downloading },
+                currentChatRevision = { controller.chat.attachmentRevision },
+                onSubmissionBlockedChanged = controller.chat::setAttachmentSubmissionBlocked,
+            )
+        }
+    }
+    DisposableEffect(attachmentBridge) {
+        onDispose { attachmentBridge?.close() }
+    }
+    LaunchedEffect(activity, attachmentBridge) {
+        val deliveries = activity?.sharedAttachmentDeliveries ?: return@LaunchedEffect
+        attachmentBridge?.let { bridge -> deliveries.receiveAsFlow().collect { delivery ->
+            assistant?.let { bridge.onChatStateChanged(it.chat.attachment != null, it.chat.attachmentRevision) }
+            bridge.onSharedAttachment(delivery)
+        } }
+    }
+    LaunchedEffect(assistant, attachmentBridge, assistant?.chat?.attachmentRevision,
+        assistant?.chat?.attachment, assistant?.chat?.visible) {
+        if (assistant != null && attachmentBridge != null) {
+            attachmentBridge.onChatStateChanged(assistant.chat.attachment != null, assistant.chat.attachmentRevision)
+        }
+    }
     var drawerOpen by rememberSaveable { mutableStateOf(initialDrawerOpen) }
     var selectedLetter by remember { mutableStateOf<String?>(null) }
     var overlay by remember { mutableStateOf<LauncherOverlay?>(null) }
@@ -555,7 +607,6 @@ internal fun LauncherScreen(
     }
     val drawerState = rememberLazyListState()
     val appearance = rememberLauncherAppearance(uiState.textMode, uiState.themedIcons, uiState.settings.iconDesign?.design?.iconSize ?: 100)
-    val context = LocalContext.current
     val doubleTapSlop = remember(context) { ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat() }
     val lockScreenUnavailable = {
         Toast.makeText(context, R.string.double_tap_lock_unavailable, Toast.LENGTH_SHORT).show()
@@ -942,7 +993,15 @@ internal fun LauncherScreen(
           searchBackProgress = backProgress.value,
           searchEnterAlpha = searchAlpha, searchQuery = searchQuery,
       )
-      if (assistant != null) com.galaxyrio.gracelauncher.assistant.AssistantChat(assistant)
+      if (assistant != null) com.galaxyrio.gracelauncher.assistant.AssistantChat(
+          assistant,
+          attachmentUiState = attachmentBridge?.uiState?.copy(canPick = assistant.enabled && !assistant.busy && !assistant.downloading)
+              ?: AttachmentComposerUiState(canPick = false),
+          onAttachmentPickerRequested = { attachmentBridge?.onPickerRequested(it) },
+          onAttachmentPickerResult = { request, uri -> attachmentBridge?.onPickerResult(request, uri?.toString()) },
+          onAttachmentRemove = { attachmentBridge?.removeAttachment() },
+          onAttachmentPageRangeChanged = { first, last -> attachmentBridge?.onPageRangeChanged(first, last) },
+      )
       if (magic != null) com.galaxyrio.gracelauncher.magic.MagicCommandWindow(magic, uiState.allApps, actions.launchShortcut)
     }
 }

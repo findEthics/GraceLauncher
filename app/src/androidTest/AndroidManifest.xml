@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission
+        android:name="com.galaxyrio.gracelauncher.test.permission.READ_ATTACHMENT_FIXTURE"
+        android:protectionLevel="signature" />
+    <queries>
+        <package android:name="com.galaxyrio.gracelauncher" />
+    </queries>
+    <application>
+        <provider
+            android:name="com.galaxyrio.gracelauncher.assistant.AttachmentUriTestProvider"
+            android:authorities="com.galaxyrio.test.attachmentprovider"
+            android:exported="true"
+            android:readPermission="com.galaxyrio.gracelauncher.test.permission.READ_ATTACHMENT_FIXTURE"
+            android:grantUriPermissions="true"
+            android:process=":attachment_uri_test" />
+    </application>
+</manifest>

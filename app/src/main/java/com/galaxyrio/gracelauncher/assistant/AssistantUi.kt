@@ -1,6 +1,10 @@
 package com.galaxyrio.gracelauncher.assistant
 
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -49,6 +54,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,14 +91,26 @@ fun AssistantHome(assistant: AssistantController, modifier: Modifier = Modifier)
 }
 
 @Composable
-internal fun AssistantChat(assistant: AssistantController) {
+internal fun AssistantChat(
+    assistant: AssistantController,
+    attachmentUiState: AttachmentComposerUiState = AttachmentComposerUiState(),
+    onAttachmentPickerRequested: ((AttachmentPickerRequestId) -> Unit)? = null,
+    onAttachmentPickerResult: ((AttachmentPickerRequestId, Uri?) -> Unit)? = null,
+    onAttachmentRemove: () -> Unit = {},
+    onAttachmentPageRangeChanged: (String, String) -> Unit = { _, _ -> },
+) {
     if (!assistant.chat.visible) return
     AssistantChatWindow(assistant.chat, assistant.busy, assistant.canCancel, assistant.status,
         showSend = assistant.sendButtonVisible, onSend = assistant::submit, onStop = assistant::cancel, onClose = assistant::closeChat,
         onFocus = assistant::composerFocusChanged, healthAvailable = assistant.healthAvailable, memoryActions = assistant.memoryActions,
         onShared = assistant::submitShared, notesAvailable = assistant.notesAvailable,
         onNotesEdit = assistant::editNotesProposal, onNotesAdd = assistant::addNotesProposal,
-        onNotesDismiss = assistant::dismissNotesProposal, onNotesOpen = assistant::openNotes)
+        onNotesDismiss = assistant::dismissNotesProposal, onNotesOpen = assistant::openNotes,
+        attachmentUiState = attachmentUiState,
+        onAttachmentPickerRequested = onAttachmentPickerRequested,
+        onAttachmentPickerResult = onAttachmentPickerResult,
+        onAttachmentRemove = onAttachmentRemove,
+        onAttachmentPageRangeChanged = onAttachmentPageRangeChanged)
 }
 
 private fun memoryChipLabel(chip: MemoryChip) = when (chip) {
@@ -117,6 +135,19 @@ private fun SlashCommand.source(): ChatSource? = when (this) {
     SlashCommand.HEALTH -> ChatSource.HEALTH
     SlashCommand.NOTES -> ChatSource.NOTES
     else -> null
+}
+
+private fun SlashCommand.changesSourceOrMemory() = source() != null || chip() != null || regionalSource != null
+
+internal fun assistantSlashSuggestions(
+    chat: AssistantChatState,
+    input: String,
+    healthAvailable: Boolean,
+    notesAvailable: Boolean,
+): List<SlashCommand> {
+    val rows = slashSuggestions(input, healthAvailable, notesAvailable)
+    if (!chat.attachmentLocalOnly && !chat.attachmentSubmissionBlocked) return rows
+    return rows.filterNot { it != SlashCommand.CLEAR && it.changesSourceOrMemory() }
 }
 
 private fun SlashCommand.description() = when (this) {
@@ -144,6 +175,8 @@ private fun SlashCommand.description() = when (this) {
  * A regional News row instead submits its bare command through [onSend] (the controller's one guarded path); never while [busy].
  */
 internal fun applySlash(chat: AssistantChatState, command: SlashCommand, busy: Boolean, onSend: () -> Unit) {
+    if (command != SlashCommand.CLEAR && (chat.attachmentSubmissionBlocked ||
+            chat.attachmentLocalOnly && command.changesSourceOrMemory())) return
     if (command.regionalSource != null) {
         if (!busy) { chat.draft = "/${command.token}"; onSend() }
         return
@@ -159,6 +192,9 @@ internal fun applySlash(chat: AssistantChatState, command: SlashCommand, busy: B
 
 internal fun canSubmitAssistantInput(draft: String, busy: Boolean, recall: Boolean) =
     (!busy || isClearCommand(draft)) && (draft.isNotBlank() || recall)
+
+internal fun shouldSubmitAttachmentClearBeforeSlashCompletion(chat: AssistantChatState) =
+    (chat.attachmentLocalOnly || chat.attachmentSubmissionBlocked) && isClearCommand(chat.draft)
 
 internal fun shouldShowAssistantResponse(turn: ChatTurn) = turn.response.isNotBlank() || !turn.complete
 
@@ -197,17 +233,38 @@ internal fun AssistantChatWindow(
     notesAvailable: Boolean = false,
     onNotesEdit: (Long, Long, String, Boolean) -> Unit = { _, _, _, _ -> },
     onNotesAdd: (Long, Long) -> Unit = { _, _ -> }, onNotesDismiss: (Long, Long) -> Unit = { _, _ -> }, onNotesOpen: () -> Unit = {},
+    attachmentUiState: AttachmentComposerUiState = AttachmentComposerUiState(),
+    onAttachmentPickerRequested: ((AttachmentPickerRequestId) -> Unit)? = null,
+    onAttachmentPickerResult: ((AttachmentPickerRequestId, Uri?) -> Unit)? = null,
+    onAttachmentRemove: () -> Unit = {},
+    onAttachmentPageRangeChanged: (String, String) -> Unit = { _, _ -> },
 ) {
     BackHandler(onBack = onClose)
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val scroll = rememberLazyListState()
+    var activePickerRequest by rememberSaveable { mutableStateOf<String?>(null) }
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val requestId = activePickerRequest?.let(::AttachmentPickerRequestId)
+        if (requestId != null) {
+            activePickerRequest = null
+            onAttachmentPickerResult?.invoke(requestId, uri)
+        }
+    }
+    val canPickAttachment = attachmentUiState.canPick && !attachmentUiState.isProcessing &&
+        activePickerRequest == null && onAttachmentPickerRequested != null && onAttachmentPickerResult != null
     LaunchedEffect(Unit) { focus.requestFocus(); keyboard?.show() }
     DisposableEffect(Unit) { onDispose { onFocus(false) } }
     LaunchedEffect(chat.turns.size, chat.turns.lastOrNull()?.response) {
         if (chat.turns.isNotEmpty() && !scroll.isScrollInProgress) scroll.scrollToItem(chat.turns.lastIndex)
     }
-    val send = { if (canSubmitAssistantInput(chat.draft, busy, chat.memoryChip == MemoryChip.RECALL)) onSend() }
+    val canSubmitWhileAttachmentBlocked = !chat.attachmentSubmissionBlocked || isClearCommand(chat.draft)
+    val canSubmit = canSubmitWhileAttachmentBlocked && if (isPdfSummaryRequest(chat, chat.draft)) {
+        canSubmitPdfSummary(attachmentUiState, chat.attachmentSubmissionBlocked, busy)
+    } else canSubmitAssistantInput(chat.draft, busy, chat.memoryChip == MemoryChip.RECALL)
+    val send = {
+        if (canSubmit) onSend()
+    }
     val messageDescription = stringResource(R.string.assistant_message)
     val removeWebDescription = stringResource(R.string.assistant_remove_web_search)
     val removeNewsDescription = stringResource(R.string.assistant_remove_news)
@@ -231,7 +288,7 @@ internal fun AssistantChatWindow(
     // Both reset on any text edit, so Escape hides the popup only until the next keystroke.
     var slashDismissed by remember(chat.draft) { mutableStateOf(false) }
     var slashIndex by remember(chat.draft) { mutableIntStateOf(0) }
-    val slashRows = if (slashDismissed) emptyList() else slashSuggestions(chat.draft, healthAvailable, notesAvailable)
+    val slashRows = if (slashDismissed) emptyList() else assistantSlashSuggestions(chat, chat.draft, healthAvailable, notesAvailable)
     val slashSelected = slashIndex.coerceIn(0, (slashRows.size - 1).coerceAtLeast(0))
     val slashDescription = stringResource(R.string.slash_popup)
     LaunchedEffect(chat.draft, slashDismissed) { slashListState.scrollToItem(0) } // new filter: back to the top
@@ -244,8 +301,12 @@ internal fun AssistantChatWindow(
             else slashListState.scrollToItem(slashSelected)
         }
     }
-    // Every Enter path (raw key, IME Send, IME-committed newline, Activity fallback) applies the highlighted row first, like the magic panels.
-    val enter = { if (slashRows.isNotEmpty()) applySlash(chat, slashRows[slashSelected], busy, onSend) else send() }
+    // Exact attachment clear uses the normal submit path; other Enter paths still apply the highlighted slash row first.
+    val enter = {
+        if (shouldSubmitAttachmentClearBeforeSlashCompletion(chat)) send()
+        else if (slashRows.isNotEmpty()) applySlash(chat, slashRows[slashSelected], busy, onSend)
+        else send()
+    }
     SideEffect { chat.onEnter = enter }
     DisposableEffect(chat) { onDispose { chat.onEnter = null } }
     Surface(Modifier.fillMaxSize().keepScreenOnWhile(chat.visible).testTag("assistant_chat_window")) {
@@ -334,7 +395,8 @@ internal fun AssistantChatWindow(
                 Text(status, sideInsets.padding(horizontal = 16.dp).testTag("assistant_status"), style = MaterialTheme.typography.bodySmall)
             // Shared block, chips and slash popup stay directly above the strip.
             Column(sideInsets.fillMaxWidth().padding(horizontal = 16.dp)) {
-                chat.sharedBlock?.let { block -> SharedBlockView(block, chat.source != ChatSource.NONE, busy, onShared) { chat.sharedBlock = null } }
+                chat.sharedBlock?.let { block -> SharedBlockView(block, chat.source != ChatSource.NONE, busy,
+                    chat.attachmentSubmissionBlocked || chat.attachmentLocalOnly, onShared) { chat.sharedBlock = null } }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     chat.memoryChip?.let { chip ->
                         val label = stringResource(memoryChipLabel(chip))
@@ -358,6 +420,7 @@ internal fun AssistantChatWindow(
                         Surface(shape = SelectionHighlight.Shape, modifier = Modifier.fillMaxWidth().semantics { selected = index == slashSelected },
                             color = if (index == slashSelected) selectionHighlightColor() else MaterialTheme.colorScheme.surfaceContainer) {
                             TextButton(onClick = { applySlash(chat, command, busy, onSend) },
+                                enabled = !chat.attachmentSubmissionBlocked || command == SlashCommand.CLEAR,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).focusProperties { canFocus = false }
                                     .testTag("assistant_slash_row_${command.token}")
                                     .semantics { contentDescription = "/${command.token}, $description" }) {
@@ -373,7 +436,25 @@ internal fun AssistantChatWindow(
             }
             Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                attachmentUiState.staged?.let { preview ->
+                    AttachmentPreview(preview, onAttachmentRemove)
+                }
+                if (attachmentUiState.isProcessing) {
+                    Row(Modifier.fillMaxWidth().testTag("assistant_attachment_progress"),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(stringResource(R.string.assistant_attachment_processing), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                attachmentUiState.notice?.let { notice ->
+                    Text(stringResource(attachmentNoticeText(notice)), Modifier.fillMaxWidth().testTag("assistant_attachment_notice"),
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (!attachmentUiState.pdfControlsCollapsed) attachmentUiState.pageRange?.let { range ->
+                    AttachmentPageRangeFields(range, enabled = !busy && !attachmentUiState.isProcessing,
+                        onChanged = onAttachmentPageRangeChanged)
+                }
                 TextField(
                     value = chat.input,
                     onValueChange = { if (slashRows.isNotEmpty() && isSingleNewlineInsertion(chat.input.text, it.text)) enter() else chat.input = it },
@@ -457,27 +538,45 @@ internal fun AssistantChatWindow(
                         }
                     },
                     trailingIcon = {
-                        when (composerTrailing(busy, showSend)) {
-                            ComposerTrailing.STOP -> IconButton(
-                                onClick = onStop,
-                                enabled = canCancel,
-                                modifier = Modifier.testTag("assistant_stop"),
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    val requestId = newAttachmentPickerRequestId()
+                                    activePickerRequest = requestId.value
+                                    onAttachmentPickerRequested?.invoke(requestId)
+                                    attachmentPicker.launch(attachmentPickerMimeTypes(Build.VERSION.SDK_INT))
+                                },
+                                enabled = canPickAttachment,
+                                modifier = Modifier.testTag("assistant_attachment"),
                             ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_stop_filled),
-                                    contentDescription = stringResource(R.string.assistant_stop),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
+                                Icon(painterResource(R.drawable.ic_assistant_attachment),
+                                    contentDescription = stringResource(R.string.assistant_add_attachment),
+                                    tint = MaterialTheme.colorScheme.primary)
                             }
-                            // Same path as Enter/IME Send: slash highlight first, then the guarded submit.
-                            ComposerTrailing.SEND -> IconButton(onClick = enter, modifier = Modifier.testTag("assistant_send")) {
-                                Icon(
-                                    painterResource(R.drawable.ic_assistant_send),
-                                    contentDescription = stringResource(R.string.assistant_send),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
+                            when (composerTrailing(busy, showSend)) {
+                                ComposerTrailing.STOP -> IconButton(
+                                    onClick = onStop,
+                                    enabled = canCancel,
+                                    modifier = Modifier.testTag("assistant_stop"),
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_stop_filled),
+                                        contentDescription = stringResource(R.string.assistant_stop),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                // Same path as Enter/IME Send: slash highlight first, then the guarded submit.
+                                ComposerTrailing.SEND -> IconButton(onClick = enter,
+                                    enabled = canSubmit,
+                                    modifier = Modifier.testTag("assistant_send")) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_assistant_send),
+                                        contentDescription = stringResource(R.string.assistant_send),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                ComposerTrailing.NONE -> Unit
                             }
-                            ComposerTrailing.NONE -> Unit
                         }
                     }
                 )
@@ -487,9 +586,97 @@ internal fun AssistantChatWindow(
     }
 }
 
+@Composable
+private fun AttachmentPreview(preview: AttachmentComposerPreview, onRemove: () -> Unit) {
+    val iconType = attachmentComposerIconType(preview.kind)
+    val (icon, description) = when (iconType) {
+        AttachmentComposerIconType.IMAGE -> R.drawable.ic_assistant_file_image to R.string.assistant_attachment_type_image
+        AttachmentComposerIconType.DOCUMENT -> R.drawable.ic_assistant_file_document to R.string.assistant_attachment_type_document
+        AttachmentComposerIconType.PDF -> R.drawable.ic_assistant_file_pdf to R.string.assistant_attachment_type_pdf
+    }
+    Surface(
+        Modifier.fillMaxWidth().testTag("assistant_attachment_preview"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(icon),
+                contentDescription = stringResource(description),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp).testTag("assistant_attachment_type_${iconType.name.lowercase()}"),
+            )
+            Text(
+                preview.displayName,
+                Modifier.weight(1f).padding(start = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            IconButton(onClick = onRemove, modifier = Modifier.testTag("assistant_attachment_remove")) {
+                Icon(
+                    painterResource(R.drawable.ic_assistant_close),
+                    contentDescription = stringResource(R.string.assistant_remove_attachment),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentPageRangeFields(
+    range: AttachmentPageRangeUiState,
+    enabled: Boolean,
+    onChanged: (String, String) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().testTag("assistant_attachment_page_range"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            stringResource(R.string.assistant_attachment_page_range_hint, range.totalPages, range.maxSelectedPages),
+            Modifier.testTag("assistant_attachment_page_range_hint"),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = range.firstPage,
+                onValueChange = { if (isAttachmentPageEntry(it, range.totalPages)) onChanged(it, range.lastPage) },
+                modifier = Modifier.weight(1f).testTag("assistant_attachment_page_from"),
+                label = { Text(stringResource(R.string.assistant_attachment_page_from)) },
+                enabled = enabled,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            Text("–", style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(
+                value = range.lastPage,
+                onValueChange = { if (isAttachmentPageEntry(it, range.totalPages)) onChanged(range.firstPage, it) },
+                modifier = Modifier.weight(1f).testTag("assistant_attachment_page_through"),
+                label = { Text(stringResource(R.string.assistant_attachment_page_through)) },
+                enabled = enabled,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+        }
+    }
+}
+
+private fun attachmentNoticeText(notice: AttachmentComposerNotice) = when (notice) {
+    AttachmentComposerNotice.UNSUPPORTED -> R.string.assistant_attachment_unsupported
+    AttachmentComposerNotice.PDF_REQUIRES_ANDROID_15 -> R.string.assistant_attachment_pdf_android_15
+    AttachmentComposerNotice.FAILED -> R.string.assistant_attachment_failed
+}
+
 /** Ask Grace: quoted shared text + actions; nothing runs until a chip or a typed question + Enter. */
 @Composable
-private fun SharedBlockView(block: SharedBlock, reserve: Boolean, busy: Boolean, onAction: (SharedAction) -> Unit, onDismiss: () -> Unit) {
+private fun SharedBlockView(block: SharedBlock, reserve: Boolean, busy: Boolean, submissionBlocked: Boolean,
+    onAction: (SharedAction) -> Unit, onDismiss: () -> Unit) {
     val usedChars = remember(block, reserve) { prepareShared(block.text, SharedAction.SUMMARIZE, "", reserve).takeIf { it.truncated }?.usedChars }
     val dismiss = stringResource(R.string.ask_grace_remove)
     Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("assistant_shared_block"),
@@ -508,7 +695,8 @@ private fun SharedBlockView(block: SharedBlock, reserve: Boolean, busy: Boolean,
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((action, label) in listOf(SharedAction.SUMMARIZE to R.string.ask_grace_summarize,
                     SharedAction.EXPLAIN to R.string.ask_grace_explain, SharedAction.TRANSLATE to R.string.ask_grace_translate)) {
-                    AssistChip(onClick = { if (!busy) onAction(action) }, label = { Text(stringResource(label)) },
+                    AssistChip(onClick = { onAction(action) }, enabled = !busy && !submissionBlocked,
+                        label = { Text(stringResource(label)) },
                         modifier = Modifier.testTag("assistant_shared_${action.name.lowercase()}"))
                 }
             }

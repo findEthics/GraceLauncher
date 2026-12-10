@@ -22,6 +22,17 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** Do not retry validation/budget refusals; those failures are independent of the inference backend. */
+internal suspend fun <T> recoverGpuInferenceFailure(
+    failure: Throwable,
+    usingGpu: Boolean,
+    vision: Boolean,
+    retryOnCpu: suspend () -> T,
+): T {
+    if (failure is CancellationException || failure is IllegalArgumentException || !usingGpu || vision) throw failure
+    return retryOnCpu()
+}
+
 internal fun clearChatState(chat: AssistantChatState, suggestions: MemorySuggestions) {
     suggestions.onSubmit()
     chat.clearAndOpen()
@@ -53,8 +64,10 @@ class AssistantController(private val context: Context, private val scope: Corou
     private var engine: Engine? = null
     private var usingGpu = false
     private var loaded: AssistantModel? = null
+    private var loadedVision = false
     @Volatile private var conversation: Conversation? = null
     private val engineLock = Mutex()
+    private val preparedPdfAnswers = PreparedPdfAnswerCache()
     internal var homeShortcutEligible = false
     internal var composerFocused = false
     private var composerEverFocused = false
@@ -65,7 +78,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         NewsRepository(FileNewsStore(File(context.noBackupFilesDir, "news/archive.json")), { newsSources.read().activeFeeds() }, HttpNewsFetcher::fetch, System::currentTimeMillis, scope)
     }
     private val memory by lazy { MemoryRuntime.get(context) }
-    private val memoryConnectivity = MemoryConnectivity(context) { memory.syncSoon() }
+    private val memoryConnectivity = MemoryConnectivity(context) { if (!chat.attachmentLocalOnly) memory.syncSoon() }
     private val memoryBusy = mutableSetOf<Long>()
     /** Content-free outcome of the latest suggestion pass (persisted next to the toggle). */
     internal var lastPass by mutableStateOf(loadLastPass()); private set
@@ -104,6 +117,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         if (!suggestOnClose) suggestions.onEnd(ChatEnd.DISABLE, emptyList(), false) // cancels a running pass (no-op outcome when none) and clears the file
         // A model switch made in Advanced (another controller) must not mix templates/context in Home chat.
         if (!enabled || switched) {
+            preparedPdfAnswers.invalidate()
             cancel(); suggestions.onEnd(if (enabled) ChatEnd.MODEL_SWITCH else ChatEnd.DISABLE, emptyList(), false); chat.clear(); unload()
         }
     }
@@ -138,6 +152,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         if (!hasSpaceForSwitch(files.usableSpace(), files.deletableBytes(target), target.bytes)) {
             status = context.getString(R.string.assistant_model_no_space); return
         }
+        preparedPdfAnswers.invalidate()
         cancel(); suggestions.onEnd(ChatEnd.MODEL_SWITCH, emptyList(), false); chat.clear()
         selected = target
         prefs.edit().putString("model", target.name).apply()
@@ -168,8 +183,10 @@ class AssistantController(private val context: Context, private val scope: Corou
             refreshHealth()
             chat.open()
             suggestions.onOpen()
-            memoryConnectivity.register()
-            memory.syncSoon()
+            if (!chat.attachmentLocalOnly) {
+                memoryConnectivity.register()
+                memory.syncSoon()
+            }
         }
     }
     /** Ask Grace entry (exported intent): fresh chat holding [text] as a quoted block; nothing runs until the user picks an action. */
@@ -179,13 +196,14 @@ class AssistantController(private val context: Context, private val scope: Corou
         if (clean.isEmpty()) return
         if (!downloading) cancel()
         suggestions.onEnd(ChatEnd.SHARE, emptyList(), false) // no pass; an earlier pending/running pass is left alone
+        preparedPdfAnswers.invalidate()
         chat.clear(); status = ""
         openChat()
         chat.show(SharedBlock(clean, isLinkOnly(clean)))
     }
     /** Chip tap: runs [action] on the held shared text with the currently selected source. */
     internal fun submitShared(action: SharedAction) {
-        if (!enabled || busy || chat.sharedBlock == null) return
+        if (!enabled || busy || chat.attachmentSubmissionBlocked || chat.sharedBlock == null || chat.attachmentLocalOnly) return
         val keep = chat.draft
         if (startShared(action, "")) chat.draft = keep
     }
@@ -209,9 +227,11 @@ class AssistantController(private val context: Context, private val scope: Corou
     }
     fun closeChat() {
         if (!downloading) cancel()
+        val privateChat = chat.attachmentLocalOnly
         val transcript = chat.turns // before clear: only Back reaches here (HOME minimizes)
+        preparedPdfAnswers.invalidate()
         chat.clear(); status = ""; memoryConnectivity.unregister()
-        suggestions.onEnd(ChatEnd.BACK, transcript, enabled && suggestOnClose)
+        suggestions.onEnd(ChatEnd.BACK, if (privateChat) emptyList() else transcript, !privateChat && enabled && suggestOnClose)
     }
     // Only Back (closeChat) and Stop cancel a reply; screen-off/HOME must not.
     fun pause() { shortcutKey = null }
@@ -254,8 +274,9 @@ class AssistantController(private val context: Context, private val scope: Corou
     /** The same entry point handles IME and hardware Enter; a busy send is never queued. */
     fun submit() {
         if (!enabled) return
-        if (isClearCommand(chat.draft)) { clearChat(); return }
-        if (busy) return
+        if (handleAttachmentSubmit(chat, busy, ::clearChat) {
+            submitAttachment(summary = isPdfSummaryRequest(chat, chat.draft))
+        }) return
         if (chat.draft.isBlank() && chat.memoryChip != MemoryChip.RECALL) return
         // "/india-news [x]" etc.: pin that region and render its cards immediately (bare = latest headlines). The rest
         // remains the regional News query, never a slash command, source reference, or model prompt.
@@ -286,11 +307,156 @@ class AssistantController(private val context: Context, private val scope: Corou
     // Unlike Back, /clear keeps the composer mounted and skips close-only memory suggestions.
     private fun clearChat() {
         if (!downloading) { cancel(); status = "" }
+        preparedPdfAnswers.invalidate()
         clearChatState(chat, suggestions)
+    }
+
+    /** Intake/preparation binder owns the callbacks; this path never opens providers or starts inference on selection. */
+    internal fun stageAttachment(input: AttachmentAnswerInput): Boolean {
+        if (!enabled || downloading) { input.release(); return false }
+        cancel(); suggestions.onSubmit(); memoryConnectivity.unregister()
+        preparedPdfAnswers.invalidate()
+        chat.stageAttachment(input)
+        status = ""
+        chat.open()
+        return true
+    }
+
+    internal fun clearForIncomingAttachmentShare() = clearIncomingAttachmentChat(chat, preparedPdfAnswers)
+
+    internal fun removeAttachment() {
+        if (!downloading) cancel()
+        preparedPdfAnswers.invalidate()
+        chat.removeAttachment()
+        chat.setAttachmentSubmissionBlocked(false)
+    }
+
+    private fun submitAttachment(summary: Boolean) {
+        val inputAtSubmit = chat.input
+        val question = if (summary) context.getString(R.string.assistant_attachment_summary_request) else inputAtSubmit.text.trim()
+        val staged = chat.attachment ?: return
+        attachmentAnswerNotice(question, ready(), selected, staged.requiresVision)?.let { status = it; return }
+        val revision = chat.attachmentRevision
+        val model = selected
+        val id = commands.begin() ?: return
+        check(commands.claim(id))
+        suggestions.onSubmit()
+        busy = true
+        job = scope.launch {
+            var evidence: PreparedAttachmentAnswer? = null
+            var turn: Long? = null
+            var suppliedCoverage: AttachmentAnswerCoverage? = null
+            wakeLock.acquire(5 * 60_000L)
+            try {
+                withTimeout(120_000L) {
+                    val prepared = prepareAttachmentAnswer(staged, model, revision, preparedPdfAnswers) {
+                        id == generation && revision == chat.attachmentRevision && model == selected &&
+                            chat.attachmentLocalOnly && chat.attachment === staged
+                    }
+                    evidence = prepared
+                    currentCoroutineContext().ensureActive()
+                    if (id != generation || revision != chat.attachmentRevision || model != selected ||
+                        !chat.attachmentLocalOnly || chat.attachment !== staged) return@withTimeout
+                    if (summary) {
+                        attachmentSummaryCoverageNotice(prepared.coverage)?.let {
+                            staged.onPageRangeRequired()
+                            status = it
+                            return@withTimeout
+                        }
+                    }
+                    // Validate before consuming the question. Never silently discard an image or oversized evidence.
+                    require((prepared.imageTga != null) == (staged?.requiresVision == true))
+                    attachmentContents(question, prepared)
+                    // Vision proof used fresh conversations; reserve image context rather than replaying a second copy.
+                    val history = if (prepared.imageTga != null) emptyList() else chat.context(900).filter { it.attachmentOrigin }
+                    inferAttachment(model, question, prepared, history, allowPdfExcerpts = !summary,
+                        onEvidenceSelected = { supplied ->
+                            if (id != generation || revision != chat.attachmentRevision || model != selected ||
+                                !chat.attachmentLocalOnly || chat.attachment !== staged)
+                                throw CancellationException("Attachment changed before inference")
+                            suppliedCoverage = supplied.coverage
+                            if (turn == null) {
+                                turn = beginAttachmentTurn(chat, question, inputAtSubmit, summary, supplied.coverage)
+                                activeTurn = turn
+                                staged.onRequestAccepted()
+                                status = ""
+                            }
+                        }) { response ->
+                        withContext(Dispatchers.Main.immediate) {
+                            if (id == generation && revision == chat.attachmentRevision) turn?.let { chat.update(it, response) }
+                        }
+                    }
+                    if (id == generation && revision == chat.attachmentRevision && turn != null) {
+                        val completedTurn = requireNotNull(turn)
+                        val response = chat.response(completedTurn)
+                        require(response.isNotBlank())
+                        val coverage = listOfNotNull(suppliedCoverage?.notice(), prepared.scopeNotice.takeIf { it.isNotBlank() })
+                            .joinToString("\n\n", prefix = "\n\n").takeIf { it.isNotBlank() }.orEmpty()
+                        chat.update(completedTurn, response + coverage, complete = true, inContext = true)
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                if (id == generation) {
+                    if (staged.isPdf && turn == null) staged.onPageRangeRequired()
+                    status = "Local attachment reply timed out. Attachment kept."
+                    if (!summary && chat.draft.isEmpty()) chat.draft = question
+                    turn?.let { chat.update(it, status, complete = true) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: AttachmentProcessingException) {
+                if (id == generation && revision == chat.attachmentRevision) {
+                    if (staged.isPdf && turn == null) staged.onPageRangeRequired()
+                    status = e.notice
+                    if (!summary && chat.draft.isEmpty()) chat.draft = question
+                    turn?.let { chat.update(it, status, complete = true) }
+                }
+            }
+            catch (_: AttachmentEvidenceInsufficientException) {
+                if (id == generation && revision == chat.attachmentRevision) {
+                    status = "Not enough relevant text was found in the selected PDF pages. No answer generated. Ask about a term present in the PDF. Attachment and question kept."
+                    if (!summary && chat.draft.isEmpty()) chat.draft = question
+                    turn?.let { chat.update(it, status, complete = true) }
+                }
+            }
+            catch (_: AttachmentContextBudgetExceededException) {
+                if (id == generation && revision == chat.attachmentRevision) {
+                    if (staged.isPdf) staged.onPageRangeRequired()
+                    if (summary) {
+                        val coverage = evidence?.coverage
+                        val details = coverage?.selected?.let { range ->
+                            context.getString(R.string.assistant_attachment_summary_budget_pages, range.first, range.last,
+                                coverage.total, coverage.used.joinToString(", "))
+                        }
+                        val advice = context.getString(
+                            if (attachmentSummaryRecovery(coverage) == AttachmentSummaryRecovery.NARROWER_RANGE)
+                                R.string.assistant_attachment_summary_budget_range
+                            else R.string.assistant_attachment_summary_budget_document,
+                        )
+                        status = listOfNotNull(details, advice).joinToString("\n\n")
+                    } else status = if (evidence?.coverage?.selected != null)
+                        "Could not fit the selected PDF pages in local context. No pages were supplied to the model. Shorten the question or choose fewer pages. Attachment and question kept."
+                    else "Could not answer this attachment locally. Attachment kept; shorten the question or try another input."
+                    if (!summary && chat.draft.isEmpty()) chat.draft = question
+                    turn?.let { chat.update(it, status, complete = true) }
+                }
+            }
+            catch (_: Exception) {
+                if (id == generation) {
+                    if (staged.isPdf && turn == null && evidence == null) staged.onPageRangeRequired()
+                    status = "Could not answer this attachment locally. Attachment kept; shorten the question or try another input."
+                    if (!summary && chat.draft.isEmpty()) chat.draft = question
+                    turn?.let { chat.update(it, status, complete = true) }
+                }
+            } finally {
+                evidence?.close()
+                if (id == generation) { releaseWakeLock(); commands.finish(); busy = false; activeTurn = null }
+            }
+        }
     }
 
     /** [input] is what the model receives; [request] is the transcript label (the same text unless [shared]). */
     private fun run(input: String, request: String, shared: SharedTurn?, newsQuestion: Boolean = false, cardsOnly: Boolean = false) {
+        check(!chat.attachmentLocalOnly)
         val source = if (shared == null) notesTurnSource(chat.source, notesAvailable, input, chat.turns.lastOrNull()?.request)
             else chat.source.takeIf { !it.isNews } ?: ChatSource.NONE // shared text must never become a News/Tavily query
         // "source N" is resolved here from RAM, never by Gemma: no search, no network, whatever the chip says.
@@ -448,9 +614,11 @@ class AssistantController(private val context: Context, private val scope: Corou
             chat.notesProposal(turn, p.copy(state = NotesProposal.State.DISMISSED))
     }
     internal fun addNotesProposal(turn: Long, id: Long) {
+        if (chat.attachmentLocalOnly) return
         val adding = chat.notesProposal(turn, id)?.start() ?: return
         chat.notesProposal(turn, adding) // synchronous guard: double taps cannot enqueue a second write
         scope.launch {
+            if (chat.attachmentLocalOnly) return@launch
             if (chat.notesProposal(turn, id) !== adding) return@launch
             var status = NotesStatus.FAILED
             val ok = NotesCaptureContract.save(context, adding.text.trim(), adding.todo,
@@ -461,13 +629,14 @@ class AssistantController(private val context: Context, private val scope: Corou
         }
     }
     internal fun openNotes() {
+        if (chat.attachmentLocalOnly) return
         if (NotesCaptureContract.verify(context) != NotesStatus.OK) return
         context.packageManager.getLaunchIntentForPackage("com.example.notes")?.let { runCatching { context.startActivity(it) } }
     }
 
     /** Prefetch block for tool-free passes; "" on any failure so memory can never break a reply. Built fresh per turn, never stored. */
     private suspend fun memoryBlockFor(input: String, maxTokens: Int): String =
-        withContext(Dispatchers.IO) { runCatching { memory.turns.block(input, maxTokens) }.getOrDefault("") }
+        if (chat.attachmentLocalOnly) "" else withContext(Dispatchers.IO) { runCatching { memory.turns.block(input, maxTokens) }.getOrDefault("") }
 
     /** Greedy tool-free subject call; null when no model is ready. Timeout/invalid output fall back inside [parseRemember]. */
     private suspend fun inferSubject(prompt: String): String? = inferOnce(prompt, MEMORY_SUBJECT_INSTRUCTIONS)
@@ -527,10 +696,12 @@ class AssistantController(private val context: Context, private val scope: Corou
 
     /** Card interaction: runs the store work off the main thread, then swaps the turn's card. */
     private fun memoryStep(turn: Long, step: (MemoryTurns, MemoryCard) -> MemoryCard?) {
+        if (chat.attachmentLocalOnly) return
         val current = chat.memoryCard(turn) ?: return
         if (!memoryBusy.add(turn)) return
         scope.launch {
             try {
+                if (chat.attachmentLocalOnly) return@launch
                 val next = withContext(Dispatchers.IO) { runCatching { step(memory.turns, current) }.getOrNull() }
                 if (next != null && chat.memoryCard(turn) === current) setMemoryCard(turn, next)
             } finally { memoryBusy.remove(turn) }
@@ -565,34 +736,35 @@ class AssistantController(private val context: Context, private val scope: Corou
     }
 
     @OptIn(ExperimentalApi::class)
-    private suspend fun <T> withEngine(model: AssistantModel, block: suspend () -> T): T = engineLock.withLock {
+    private suspend fun <T> withEngine(model: AssistantModel, vision: Boolean = false, block: suspend () -> T): T = engineLock.withLock {
         require(model == selected) { "Model is not selected" }
         require(files.ready(model)) { "Verified model is missing" }
+        require(!vision || model == AssistantModel.Gemma4E4B)
         withContext(Dispatchers.IO) {
             try {
                 val hardwareGpu = hasHardwareGpu(Build.HARDWARE, Build.FINGERPRINT, Build.MODEL)
-                if (engine == null || loaded != model) {
+                if (engine == null || loaded != model || loadedVision != vision) {
                     ExperimentalFlags.convertCamelToSnakeCaseInToolDescription = false
                     engine?.close(); engine = null; loaded = null
-                    engine = startEngine(model, gpu = hardwareGpu); loaded = model
+                    engine = startEngine(model, gpu = hardwareGpu && !vision, vision = vision); loaded = model; loadedVision = vision
                 }
                 block()
             } catch (e: CancellationException) { throw e }
             catch (e: Throwable) {
                 currentCoroutineContext().ensureActive()
-                if (e is IllegalArgumentException) throw e // Our input/schema/context rejection is not a GPU fault.
-                // Retry inference only, never dispatch. OpenCL failures can surface on the first turn.
-                if (usingGpu) {
+                recoverGpuInferenceFailure(e, usingGpu, vision) {
+                    // Retry inference only, never dispatch. OpenCL failures can surface on the first turn.
                     engine?.close(); engine = null; loaded = null
                     engine = startEngine(model, gpu = false); loaded = model
                     block()
-                } else throw e
+                }
             }
         }
     }
 
     @OptIn(ExperimentalApi::class)
     suspend fun infer(model: AssistantModel, text: String): MobileAction {
+        check(!chat.attachmentLocalOnly)
         AssistantChatState.validateActionRequest(text)
         val call = withEngine(model) {
             val current = engine!!.createConversation(ConversationConfig(
@@ -657,6 +829,43 @@ class AssistantController(private val context: Context, private val scope: Corou
         }
     }
 
+    /** One engine at a time, lazy CPU+vision only for proven E4B. Fresh tool-free conversation; no raw evidence in replay. */
+    private suspend fun inferAttachment(
+        model: AssistantModel,
+        question: String,
+        evidence: PreparedAttachmentAnswer,
+        history: List<ChatTurn>,
+        allowPdfExcerpts: Boolean,
+        onEvidenceSelected: (PreparedAttachmentAnswer) -> Unit,
+        onResponse: suspend (String) -> Unit,
+    ): Unit = withEngine(model, vision = evidence.imageTga != null) {
+        attachmentContents(question, evidence)
+        val current = engine!!.createConversation(ConversationConfig(
+            tools = emptyList(), automaticToolCalling = false,
+            systemInstruction = Contents.of(listOf(Content.Text(ATTACHMENT_ANSWER_SYSTEM))),
+            initialMessages = historyMessages(history), maxOutputToken = ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS, extraContext = model.extraContext,
+            samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0, seed = 0),
+        ))
+        withConversation(current) { gen ->
+            val imageReserve = if (evidence.imageTga != null) 1024 else 0
+            var response = ""
+            dispatchAttachmentRequest(current::getTokenCount, question, evidence, imageReserve,
+                allowPdfExcerpts, onEvidenceSelected) { contents ->
+                onResponse("")
+                current.stream(Message.user(Contents.of(contents)), gen).collect { message ->
+                    require(message.toolCalls.isEmpty())
+                    response += message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
+                    require(response.length <= 8192)
+                    onResponse(stripThinking(response))
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            val cleaned = requireNotNull(cleanModelText(response))
+            onResponse(cleaned)
+            lastTokenCount = current.getTokenCount()
+        }
+    }
+
     /** Tool-free answer from the saved excerpts of earlier sources; their cards return under their original numbers. */
     private suspend fun answerFromSavedSources(
         text: String, history: List<ChatTurn>, resolved: SourceFollowUp.Resolved, tokenBudget: Int,
@@ -714,15 +923,19 @@ class AssistantController(private val context: Context, private val scope: Corou
         wikipediaReader: () -> WikipediaReader = { WikipediaReader() },
         memoryBlock: String = "",
         onResponse: suspend (String) -> Unit,
-    ): Boolean = runWebTurn(
+    ): Boolean {
+        check(!chat.attachmentLocalOnly && history.none { it.attachmentOrigin })
+        return runWebTurn(
         WebTurnEnv(selected, { context.getString(it) }, { spec ->
             if (inferStep != null) inferStep(spec.transcript, spec.next, spec.allowSearch) else webPass(spec)
         }),
         // Notes and memory-derived history must not influence a third-party search query.
         text, history, historyMessages(networkHistory(history)), search, onDetails, webBudget, source, wikipediaReader, memoryBlock, onResponse,
-    )
+        )
+    }
 
     private suspend fun webPass(spec: PassSpec): Message = withEngine(selected) {
+        check(!chat.attachmentLocalOnly)
         val current = engine!!.createConversation(ConversationConfig(
             tools = if (!spec.allowSearch) emptyList() else if (spec.notes) listOf(tool(NotesTools())) else if (spec.wiki) listOf(tool(WikipediaSearch.tools(firstLookup = spec.firstLookup))) else listOf(tool(WebSearchTools())), automaticToolCalling = false,
             systemInstruction = Contents.of(listOf(Content.Text(spec.system))),
@@ -747,9 +960,9 @@ class AssistantController(private val context: Context, private val scope: Corou
         }
     }
 
-    private fun startEngine(model: AssistantModel, gpu: Boolean): Engine {
+    private fun startEngine(model: AssistantModel, gpu: Boolean, vision: Boolean = false): Engine {
         usingGpu = gpu
-        val created = Engine(EngineConfig(modelPath = files.file(model).absolutePath, backend = if (gpu) Backend.GPU() else Backend.CPU(), maxNumTokens = CONTEXT_TOKENS,
+        val created = Engine(engineConfig(files.file(model).absolutePath, gpu, vision,
             cacheDir = if (hasHardwareGpu(Build.HARDWARE, Build.FINGERPRINT, Build.MODEL)) context.noBackupFilesDir.absolutePath
                 else resolveEngineCacheDir(context.noBackupFilesDir, gpu)))
         try { created.initialize() } catch (e: Throwable) { runCatching { created.close() }; throw e }
@@ -772,12 +985,19 @@ class AssistantController(private val context: Context, private val scope: Corou
     private fun unload() { scope.launch(Dispatchers.IO) { engineLock.withLock { engine?.close(); engine = null; loaded = null } } }
     fun close() {
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        preparedPdfAnswers.invalidate()
         cancel(); suggestions.onEnd(ChatEnd.DISPOSE, emptyList(), false); chat.clear(); memoryConnectivity.unregister()
         releaseWakeLock()
         CoroutineScope(Dispatchers.IO).launch { engineLock.withLock { engine?.close(); engine = null; loaded = null } }
     }
 
     companion object {
+        internal fun engineConfig(modelPath: String, gpu: Boolean, vision: Boolean, cacheDir: String) = EngineConfig(
+            modelPath = modelPath, backend = if (gpu) Backend.GPU() else Backend.CPU(), maxNumTokens = CONTEXT_TOKENS,
+            visionBackend = if (vision) Backend.CPU() else null, maxNumImages = if (vision) 1 else null,
+            cacheDir = cacheDir,
+        )
+
         // Emulator Vulkan can silently select llvmpipe and stall instead of throwing for CPU fallback.
         internal fun hasHardwareGpu(hardware: String, fingerprint: String, model: String): Boolean =
             !hardware.equals("ranchu", ignoreCase = true) && !hardware.equals("goldfish", ignoreCase = true) &&
@@ -815,7 +1035,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         internal fun wikipediaCallTokens(call: ToolCall): Int =
             estimateTokens(call.name) + estimateTokens(call.arguments.toString()) + 128
         /** History a network-tool (Web/Wikipedia) pass may see: no Notes turns, no turns whose answer may repeat saved memory. */
-        internal fun networkHistory(history: List<ChatTurn>) = history.filter { it.source != ChatSource.NOTES && !it.usedMemory }
+        internal fun networkHistory(history: List<ChatTurn>) = history.filter { it.source != ChatSource.NOTES && !it.usedMemory && !it.attachmentOrigin }
         internal fun historyContextTokens(inputTokens: Int, webSearch: Boolean): Int =
             if (webSearch) minOf(MAX_HISTORY_CONTEXT_TOKENS, CHAT_INPUT_TOKENS - inputTokens - WEB_CONTEXT_TOKENS)
             else CHAT_INPUT_TOKENS - inputTokens

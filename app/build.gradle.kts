@@ -1,3 +1,7 @@
+import org.gradle.api.tasks.Sync
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -21,22 +25,75 @@ val supabaseAnonKey = dotenvValue("SUPABASE_ANON_KEY")
 require(supabaseUrl.isEmpty() || Regex("https://[A-Za-z0-9.-]+(:\\d+)?").matches(supabaseUrl)) { "Invalid Supabase URL format" }
 require(supabaseAnonKey.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' }) { "Invalid Supabase anon key format" }
 
+val tesseractDependency = "cz.adaptech.tesseract4android:tesseract4android:4.9.0"
+val tesseractAarForNative by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val tesseractNativeDirectory = layout.buildDirectory.dir("ocr-native")
+val verifyTesseractAar by tasks.registering {
+    inputs.files(tesseractAarForNative)
+    doLast {
+        val aar = inputs.files.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        aar.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        check(sha256 == "bce5d6413a1a5ae3d7240033fbbc851ba3217d0a08d9769400e17a077f42cb2a") {
+            "Unexpected Tesseract4Android 4.9.0 AAR SHA-256: $sha256"
+        }
+        val abis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        val libraries = listOf("libjpeg.so", "libpngx.so", "libleptonica.so", "libtesseract.so")
+        ZipFile(aar).use { zip ->
+            for (abi in abis) for (library in libraries) {
+                check(zip.getEntry("jni/$abi/$library") != null) { "Missing OCR library: $abi/$library" }
+            }
+        }
+    }
+}
+val extractTesseractNativeLibraries by tasks.registering(Sync::class) {
+    dependsOn(verifyTesseractAar)
+    from({ zipTree(tesseractAarForNative.singleFile) }) {
+        include("jni/**/*.so")
+        eachFile { path = path.removePrefix("jni/") }
+        includeEmptyDirs = false
+    }
+    into(tesseractNativeDirectory)
+}
+tasks.configureEach {
+    if (name.contains("NdkBuild", ignoreCase = true) || name.startsWith("externalNativeBuild")) {
+        dependsOn(extractTesseractNativeLibraries)
+    }
+}
+
 android {
     namespace = "com.galaxyrio.gracelauncher"
     compileSdk = 37
     buildToolsVersion = "36.1.0"
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.galaxyrio.gracelauncher"
         minSdk = 28
         targetSdk = 37
-        versionCode = 32
-        versionName = "1.2.24"
+        versionCode = 33
+        versionName = "1.2.25"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TAVILY_API_KEY", "\"$tavilyKey\"")
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
+        externalNativeBuild {
+            ndkBuild {
+                arguments += "TESSERACT_NATIVE_LIBS=${tesseractNativeDirectory.get().asFile.absolutePath}"
+            }
+        }
     }
 
     buildTypes {
@@ -59,6 +116,12 @@ android {
         // Map bundled fonts directly; variable weights share the same native
         // font buffer instead of inflating separate copies on the UI thread.
         noCompress += "ttf"
+        noCompress += "traineddata"
+    }
+    externalNativeBuild {
+        ndkBuild {
+            path = file("src/main/cpp/Android.mk")
+        }
     }
     dependenciesInfo {
         // Disables dependency metadata when building APKs.
@@ -81,6 +144,8 @@ room {
 
 dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
+    implementation(tesseractDependency)
+    add(tesseractAarForNative.name, "$tesseractDependency@aar") { isTransitive = false }
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.animation)

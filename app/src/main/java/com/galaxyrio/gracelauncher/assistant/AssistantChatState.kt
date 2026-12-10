@@ -38,6 +38,8 @@ internal data class ChatTurn(
     val notesProposals: List<NotesProposal> = emptyList(),
     /** The model saw a non-empty memory block for this turn, so its answer may repeat saved facts (RAM only). */
     val usedMemory: Boolean = false,
+    val attachmentOrigin: Boolean = false,
+    val attachmentCoverage: AttachmentAnswerCoverage? = null,
 ) {
     /** What the model was actually sent for this turn (history replay and budgets). */
     val modelRequest get() = shared?.prompt ?: request
@@ -64,12 +66,31 @@ class AssistantChatState {
         set(value) { input = TextFieldValue(value, TextRange(value.length)) }
     internal var turns by mutableStateOf<List<ChatTurn>>(emptyList()); private set
     var contextDropped by mutableStateOf(false); private set
+    internal var attachment by mutableStateOf<AttachmentAnswerInput?>(null); private set
+    internal var attachmentLocalOnly by mutableStateOf(false); private set
+    internal var attachmentRevision = 0L; private set
+    internal var attachmentSubmissionBlocked by mutableStateOf(false); private set
+    internal fun setAttachmentSubmissionBlocked(blocked: Boolean) { attachmentSubmissionBlocked = blocked }
+    internal fun stageAttachment(input: AttachmentAnswerInput) {
+        removeAttachment()
+        attachment = input
+        attachmentLocalOnly = true
+        source = ChatSource.NONE; memoryChip = null; sharedBlock = null; toolsMenuOpen = false
+    }
+    internal fun removeAttachment() {
+        val old = attachment
+        attachment = null
+        attachmentRevision++
+        runCatching { old?.release?.invoke() }
+        // Removing the file must not make its derived transcript eligible for tools or memory.
+    }
     private var selectedSource by mutableStateOf(ChatSource.NONE)
     /** Called when News becomes the selected source (chip, `/news`, popup) so the archive can refresh while the user types. */
     internal var onNewsSelected: (() -> Unit)? = null
     var source: ChatSource
         get() = selectedSource
         set(value) {
+            if (attachmentLocalOnly && value != ChatSource.NONE) return
             val changed = value != selectedSource
             selectedSource = value
             if (changed && value.isNews) onNewsSelected?.invoke()
@@ -105,15 +126,16 @@ class AssistantChatState {
     fun minimize() { visible = false }
     fun clear() { reset(); visible = false }
     internal fun clearAndOpen() { reset(); visible = true }
-    private fun reset() { draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.NONE; memoryChip = null; sharedBlock = null; toolsMenuOpen = false }
+    private fun reset() { removeAttachment(); attachmentSubmissionBlocked = false; attachmentLocalOnly = false; draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.NONE; memoryChip = null; sharedBlock = null; toolsMenuOpen = false }
     internal fun applyShortcut(shortcut: ChatShortcut) = when (shortcut) {
         ChatShortcut.TOOLS -> toolsMenuOpen = !toolsMenuOpen
         ChatShortcut.CLEAR_CHIPS -> { source = ChatSource.NONE; memoryChip = null; toolsMenuOpen = false }
     }
     internal fun show(block: SharedBlock) { sharedBlock = block }
     internal fun begin(request: String, action: Boolean, memory: Boolean = false, shared: SharedTurn? = null,
-        source: ChatSource = this.source): Long {
-        val turn = ChatTurn(++nextId, request, action, source = if (action || memory) ChatSource.NONE else source, shared = shared)
+        source: ChatSource = this.source, attachmentCoverage: AttachmentAnswerCoverage? = null): Long {
+        val turn = ChatTurn(++nextId, request, action, source = if (action || memory || attachmentLocalOnly) ChatSource.NONE else source, shared = shared,
+            attachmentOrigin = attachmentLocalOnly, attachmentCoverage = attachmentCoverage)
         turns = turns + turn
         draft = ""
         if (shared != null) sharedBlock = null // consumed by this turn
@@ -138,6 +160,7 @@ class AssistantChatState {
     }
     /** Suggested-memory Save cards: blank request (no user bubble), [notice] heads the first; the draft is untouched and none enter context. */
     internal fun suggestions(cards: List<com.galaxyrio.gracelauncher.assistant.memory.MemoryCard.Save>, notice: String, hint: String) {
+        if (attachmentLocalOnly) return
         turns = turns + cards.mapIndexed { i, card ->
             ChatTurn(++nextId, "", false, if (i == 0) "$notice\n$hint" else hint, complete = true, inContext = false, memoryCard = card)
         }

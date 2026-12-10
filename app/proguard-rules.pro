@@ -9,3 +9,4 @@
 -keep class com.google.ai.edge.litertlm.** { *; }
 -keep class com.galaxyrio.gracelauncher.assistant.WikipediaTools { *; }
 -keep class com.galaxyrio.gracelauncher.assistant.WikipediaQueryTools { *; }
+-keep class com.galaxyrio.gracelauncher.assistant.BundledPdfOcr { private native <methods>; }
