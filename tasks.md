@@ -1,5 +1,11 @@
 # Tasks
 
+## 2026-12-10 Release 1.2.24/32 — signed artifact only, no device contact
+- Source commit `f82339cfc20c8c7a9e727c3aa89637de8ec3c5d7` (`Tint AOD notification icons from app colors for 1.2.24`); app/Gradle build inputs clean against HEAD before/after build. Unrelated dirty docs and existing Web-diagnostics hunk preserved; no staging/commit/push.
+- APK `app/build/reports/release-1.2.24/GraceLauncher-1.2.24-signed.apk`, **60,052,678 B**, SHA-256 `4647ba6ebf7cdb9d9a028cff361f8d53103ec1679f36293a1221447388920c99`; cert `7c928de3824f4c6d91056d5e5615c5cb5414fece82643c0930c0ca600f583a0b` (same protected `grace-launcher` alias as 1.2.23).
+- **PASS:** JDK21 `:app:assembleRelease`/R8; exact cert, v2/v3 (`--min-sdk-version 24`), ZIP page16 alignment, package/version 1.2.24/32 non-debuggable, DEX retention (LiteRT `MessageCallback.onMessage`, MobileActionTools, Web search, Wikipedia query/read, Notes). [Summary + logs](app/build/reports/release-1.2.24/summary.md).
+- Reused **pre-version-bump** JVM **820/820**, lint + debug build PASS from `app/build/reports/aod-icon-color/summary.md`; not rerun. **Unchecked:** installation, signed-release assistant/Web/Wikipedia/Health runtime smoke, live/preview/work-profile visuals, OEM AOD/power, native ELF 16KB alignment. No device/emulator contacted; prior smoke limitations unchanged.
+
 ## 2026-12-10 AOD notification icon color — integrated verification (debug)
 - Approved spec/plan implemented in the integrated worktree. Reused the worker's focused RED/GREEN evidence (**31/31 focused tests**); did not rerun focused checks.
 - JDK 21.0.12.1, `ANDROID_USER_HOME=/Users/susuresh/.android`: `bash ./gradlew :app:testDebugUnitTest` PASS (**820/820**, 95 XML reports, 0 failures/errors/skips); `bash ./gradlew :app:lintDebug` PASS (0 errors, 908 warnings, 3 hints); `bash ./gradlew :app:assembleDebug` PASS. Debug APK `app/build/outputs/apk/debug/app-debug.apk`, 100,702,096 B, SHA-256 `5da9c1dac8a65d02ed4dcb1df9c593b13677bab7a5a3ffd518a5d3237c0e377c`.
