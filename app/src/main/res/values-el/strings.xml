@@ -49,4 +49,6 @@
     <string name="app_actions">Ενέργειες εφαρμογής</string>
     <string name="shortcut_permission">Επίλεξε το Grace ως τη default εφαρμογή αρχικής για να φαίνονται οι συντομεύσεις που διαθέτει αυτή η εφαρμογή.</string>
     <string name="set_default_launcher">Επίλεξε ως default launcher</string>
+    <string name="home_wifi_disconnected">Δεν υπάρχει σύνδεση Wi-Fi</string>
+    <string name="slash_clear">Έναρξη νέας συνομιλίας</string>
 </resources>

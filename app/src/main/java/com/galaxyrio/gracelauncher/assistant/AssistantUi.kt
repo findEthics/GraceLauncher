@@ -35,7 +35,6 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -71,13 +70,6 @@ internal fun AssistantLifecycle(assistant: AssistantController) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) assistant.pause() else if (event == Lifecycle.Event.ON_RESUME) assistant.refreshHealth() }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
-    }
-    // Screen timeout must not interrupt a running reply.
-    val view = LocalView.current
-    val replying = assistant.busy
-    DisposableEffect(view, replying) {
-        view.keepScreenOn = replying
-        onDispose { view.keepScreenOn = false }
     }
 }
 
@@ -144,13 +136,14 @@ private fun SlashCommand.description() = when (this) {
     SlashCommand.FORGET -> R.string.slash_forget
     SlashCommand.PURGE -> R.string.slash_purge
     SlashCommand.HISTORY -> R.string.slash_history
+    SlashCommand.CLEAR -> R.string.slash_clear
 }
 
 /**
  * A source/memory row becomes the same chip the + menu sets (one-shot memory chips replace each other); /history just types its prefix.
  * A regional News row instead submits its bare command through [onSend] (the controller's one guarded path); never while [busy].
  */
-private fun applySlash(chat: AssistantChatState, command: SlashCommand, busy: Boolean, onSend: () -> Unit) {
+internal fun applySlash(chat: AssistantChatState, command: SlashCommand, busy: Boolean, onSend: () -> Unit) {
     if (command.regionalSource != null) {
         if (!busy) { chat.draft = "/${command.token}"; onSend() }
         return
@@ -163,6 +156,11 @@ private fun applySlash(chat: AssistantChatState, command: SlashCommand, busy: Bo
         else -> chat.draft = "/${command.token} "
     }
 }
+
+internal fun canSubmitAssistantInput(draft: String, busy: Boolean, recall: Boolean) =
+    (!busy || isClearCommand(draft)) && (draft.isNotBlank() || recall)
+
+internal fun shouldShowAssistantResponse(turn: ChatTurn) = turn.response.isNotBlank() || !turn.complete
 
 internal fun regionNewsLabel(source: ChatSource) = when (source) {
     ChatSource.NEWS_WORLD -> R.string.assistant_news_world
@@ -209,7 +207,7 @@ internal fun AssistantChatWindow(
     LaunchedEffect(chat.turns.size, chat.turns.lastOrNull()?.response) {
         if (chat.turns.isNotEmpty() && !scroll.isScrollInProgress) scroll.scrollToItem(chat.turns.lastIndex)
     }
-    val send = { if (!busy && (chat.draft.isNotBlank() || chat.memoryChip == MemoryChip.RECALL)) onSend() }
+    val send = { if (canSubmitAssistantInput(chat.draft, busy, chat.memoryChip == MemoryChip.RECALL)) onSend() }
     val messageDescription = stringResource(R.string.assistant_message)
     val removeWebDescription = stringResource(R.string.assistant_remove_web_search)
     val removeNewsDescription = stringResource(R.string.assistant_remove_news)
@@ -250,7 +248,7 @@ internal fun AssistantChatWindow(
     val enter = { if (slashRows.isNotEmpty()) applySlash(chat, slashRows[slashSelected], busy, onSend) else send() }
     SideEffect { chat.onEnter = enter }
     DisposableEffect(chat) { onDispose { chat.onEnter = null } }
-    Surface(Modifier.fillMaxSize().testTag("assistant_chat_window")) {
+    Surface(Modifier.fillMaxSize().keepScreenOnWhile(chat.visible).testTag("assistant_chat_window")) {
         // Top here; horizontal on each content block; Bottom + IME only on the edge-to-edge composer strip (safeDrawing includes the IME), so the IME is applied once.
         val sideInsets = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
@@ -288,7 +286,7 @@ internal fun AssistantChatWindow(
                                 if (turn.searchWarning.isNotBlank()) Text(turn.searchWarning,
                                     Modifier.testTag("assistant_search_warning:${turn.id}"), color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall)
-                                Text(turn.response.ifBlank { stringResource(R.string.assistant_processing) },
+                                if (shouldShowAssistantResponse(turn)) Text(turn.response.ifBlank { stringResource(R.string.assistant_processing) },
                                     Modifier.testTag("assistant_response:${turn.id}"))
                                 turn.healthCard?.let { HealthStatusCard(turn.id, it) }
                                 turn.newsStatus?.let { NewsStatusLine(turn.id, it) }
@@ -884,7 +882,7 @@ fun AssistantSettings(modifier: Modifier = Modifier, onNewsCategory: () -> Unit 
     var picking by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<AssistantModel?>(null) }
     fun gb(model: AssistantModel) = String.format(java.util.Locale.getDefault(), "%.1f", model.bytes / 1e9)
-    Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.keepScreenOnWhile(assistant.downloading).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.assistant_title), style = MaterialTheme.typography.titleLarge)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.assistant_enable), Modifier.weight(1f))

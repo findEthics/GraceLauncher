@@ -493,4 +493,6 @@
     <plurals name="widget_count">
         <item quantity="other">%d 个小组件</item>
     </plurals>
+    <string name="home_wifi_disconnected">Wi-Fi 未连接</string>
+    <string name="slash_clear">开始新聊天</string>
 </resources>

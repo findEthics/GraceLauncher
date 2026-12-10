@@ -9,7 +9,7 @@ internal enum class SlashCommand(val token: String, val aliases: List<String>) {
     WIKIPEDIA("wikipedia", listOf("wiki")), HEALTH("health", emptyList()),
     NOTES("notes-read", emptyList()), TODO("todo", emptyList()), NOTE("note", emptyList()),
     REMEMBER("remember", listOf("save")), RECALL("recall", emptyList()),
-    FORGET("forget", listOf("delete")), PURGE("purge", listOf("erase")), HISTORY("history", emptyList()),
+    FORGET("forget", listOf("delete")), PURGE("purge", listOf("erase")), HISTORY("history", emptyList()), CLEAR("clear", emptyList()),
 }
 
 private val TRIGGER = Regex("^/[A-Za-z-]*$")
@@ -22,6 +22,8 @@ internal fun slashSuggestions(input: String, healthAvailable: Boolean, notesAvai
         (c != SlashCommand.NOTES || notesAvailable) && (c != SlashCommand.HEALTH || healthAvailable) && (listOf(c.token) + c.aliases).any { it.startsWith(prefix) }
     }.sortedBy { if (it.token == prefix || prefix in it.aliases) 0 else 1 }
 }
+
+internal fun isClearCommand(input: String): Boolean = input.trim().equals("/clear", ignoreCase = true)
 
 private val SOURCE_PREFIX = Regex("^/(\\S+)\\s+(.*)$", RegexOption.DOT_MATCHES_ALL)
 

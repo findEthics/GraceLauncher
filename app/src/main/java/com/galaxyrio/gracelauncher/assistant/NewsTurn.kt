@@ -43,7 +43,7 @@ internal object NewsEvidence {
 
 /**
  * App-driven News turn: archive (refreshed if stale) → on-device match → Tavily only when the archive cannot answer →
- * one tool-free inference input. Memory and chat history never reach the feeds or Tavily.
+ * app-rendered source cards and, for ordinary News questions, one tool-free inference input. Memory and chat history never reach feeds or Tavily.
  */
 internal class NewsTurn(
     private val repo: NewsRepository,
@@ -88,9 +88,15 @@ internal class NewsTurn(
         return true
     }
 
+    /** Regional slash commands render the same scoped cards/status but deliberately have no inference callback. */
+    suspend fun runRegionalCardsOnly(
+        question: String, region: NewsRegion, evidenceTokens: Int,
+        onSources: suspend (List<WebSource>, NewsStatus) -> Unit, onEmpty: suspend (String) -> Unit,
+    ): Boolean = runRegional(question, region, evidenceTokens, onSources, null, onEmpty)
+
     private suspend fun runRegional(
         question: String, region: NewsRegion, evidenceTokens: Int,
-        onSources: suspend (List<WebSource>, NewsStatus) -> Unit, infer: suspend (String, String) -> Unit, onEmpty: suspend (String) -> Unit,
+        onSources: suspend (List<WebSource>, NewsStatus) -> Unit, infer: (suspend (String, String) -> Unit)?, onEmpty: suspend (String) -> Unit,
     ): Boolean {
         val archive = repo.ensureFresh(REFRESH_WAIT_MS) // shared archive; the result only holds currently enabled feeds
         // Only enabled feeds with the exact tag reach ranking (a refresh may have stored other feeds' items; untagged custom feeds are not in any region).
@@ -101,7 +107,7 @@ internal class NewsTurn(
         val status: NewsStatus = if (archive.fresh) NewsStatus.Fresh(archive.updatedAtMs) else NewsStatus.Cached(archive.updatedAtMs)
         val evidence = NewsEvidence.build(entries, now(), evidenceTokens, zone)
         onSources(evidence.sources, status)
-        infer(instructions(Instant.ofEpochMilli(now()).atZone(zone).toLocalDate().toString(), zone.id), "Question: $question\n\n${evidence.text}")
+        infer?.invoke(instructions(Instant.ofEpochMilli(now()).atZone(zone).toLocalDate().toString(), zone.id), "Question: $question\n\n${evidence.text}")
         return true
     }
 

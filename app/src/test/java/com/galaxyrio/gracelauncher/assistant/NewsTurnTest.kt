@@ -154,14 +154,56 @@ class NewsTurnTest {
         suspend fun ask(q: String, region: NewsRegion?) = NewsTurn(repo, { queries += it; listOf(WebSource("Web", "https://w.example/1", "x", "2026-11-27"), WebSource("Web2", "https://w.example/2", "y")) },
             { T0 }, ZoneId.of("UTC"), "NO NEWS", oneOff = { r, _ -> oneOffs += r; emptyList() })
             .run(q, 2_000, { s, st -> shown += s; statuses += st }, { _, i -> inputs += i }, { empties += it }, region)
+        suspend fun cardsOnly(q: String, region: NewsRegion) = NewsTurn(repo, { queries += it; emptyList() },
+            { T0 }, ZoneId.of("UTC"), "NO NEWS", oneOff = { r, _ -> oneOffs += r; emptyList() })
+            .runRegionalCardsOnly(q, region, 2_000, { s, st -> shown += s; statuses += st }, { empties += it })
         val titles get() = shown.flatten().map { it.title }
     }
     private val usaTop = nf("usa-top", NewsRegion.USA, NewsTopic.TOP); private val usaTech = nf("usa-tech", NewsRegion.USA, NewsTopic.TECH)
     private val euTop = nf("eu-top", NewsRegion.EU, NewsTopic.TOP); private val wTop = nf("w-top", NewsRegion.WORLD, NewsTopic.TOP)
-    private val wTech = nf("w-tech", NewsRegion.WORLD, NewsTopic.TECH); private val custom = nf("custom", null)
+    private val wTech = nf("w-tech", NewsRegion.WORLD, NewsTopic.TECH); private val indiaTop = nf("india-top", NewsRegion.INDIA, NewsTopic.TOP); private val custom = nf("custom", null)
     private val allActive = listOf(usaTop, usaTech, euTop, wTop, wTech, custom)
     private fun archive() = listOf(item("usa-top", "US budget vote"), item("usa-tech", "US chip rules", 20), item("eu-top", "EU summit opens"),
-        item("w-top", "World leaders meet"), item("w-tech", "Global AI pact", 30), item("custom", "Custom blog post"), item("off-usa", "Disabled USA feed story", 5), item("oneoff-in", "Old one-off India story", 5))
+        item("w-top", "World leaders meet"), item("w-tech", "Global AI pact", 30), item("india-top", "India budget approved"), item("custom", "Custom blog post"), item("off-usa", "Disabled USA feed story", 5), item("oneoff-in", "Old one-off India story", 5))
+
+    @Test fun regionalCardsOnlyShowsEachRegionsCardsAndStatusWithoutInferenceOrFallback() = runBlocking {
+        val expected = mapOf(
+            NewsRegion.WORLD to "World leaders meet", NewsRegion.USA to "US budget vote",
+            NewsRegion.EU to "EU summit opens", NewsRegion.INDIA to "India budget approved",
+        )
+        for ((region, title) in expected) {
+            val r = Regional(archive(), allActive + indiaTop)
+            assertTrue("$region", r.cardsOnly("Latest news today", region))
+            assertTrue(r.titles.contains(title))
+            assertEquals(NewsStatus.Fresh(T0), r.statuses.single())
+            assertTrue(r.inputs.isEmpty())
+            assertTrue(r.queries.isEmpty() && r.oneOffs.isEmpty())
+        }
+    }
+
+    @Test fun regionalCardsOnlyKeepsExtraTextAsTheScopedNewsQuery() = runBlocking {
+        val cases = listOf(
+            NewsRegion.WORLD to (wTech to "Global AI pact"),
+            NewsRegion.USA to (usaTech to "US chip rules"),
+            NewsRegion.EU to (nf("eu-tech", NewsRegion.EU, NewsTopic.TECH) to "EU AI policy"),
+            NewsRegion.INDIA to (nf("india-tech", NewsRegion.INDIA, NewsTopic.TECH) to "India tech bill"),
+        )
+        for ((region, fixture) in cases) {
+            val (feed, title) = fixture
+            val r = Regional(listOf(item(feed.id, title)), listOf(feed))
+            assertTrue("$region", r.cardsOnly("tech", region))
+            assertEquals(listOf(title), r.titles)
+            assertTrue(r.inputs.isEmpty() && r.queries.isEmpty())
+        }
+    }
+
+    @Test fun regionalCardsOnlyEmptyResultIsTerminalWithoutTavilyOrInference() = runBlocking {
+        val r = Regional(archive(), listOf(usaTop, euTop, custom))
+        assertFalse(r.cardsOnly("Latest news today", NewsRegion.INDIA))
+        assertEquals(listOf("NO NEWS"), r.empties)
+        assertTrue(r.shown.isEmpty() && r.statuses.isEmpty() && r.inputs.isEmpty())
+        assertTrue(r.queries.isEmpty() && r.oneOffs.isEmpty())
+    }
 
     @Test fun regionalHeadlinesUseOnlyEnabledFeedsWithTheExactRegionTag() = runBlocking {
         val r = Regional(archive(), allActive)

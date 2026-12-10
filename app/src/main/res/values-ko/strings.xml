@@ -2,4 +2,6 @@
 <resources>
     <!-- Calendar -->
     <string name="calendar_untitled_event">제목 없는 일정</string>
+    <string name="home_wifi_disconnected">Wi-Fi 연결 안 됨</string>
+    <string name="slash_clear">새 채팅 시작</string>
 </resources>

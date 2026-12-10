@@ -1,8 +1,12 @@
 package com.galaxyrio.gracelauncher.assistant.memory
 
 import com.galaxyrio.gracelauncher.assistant.ChatTurn
+import com.galaxyrio.gracelauncher.assistant.AssistantChatState
+import com.galaxyrio.gracelauncher.assistant.clearChatState
 import java.io.File
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +78,44 @@ class MemorySuggestionsTest {
         assertFalse(s.running); assertEquals(PassOutcome.CANCELLED_SUBMIT, last())
         gate.complete(GOOD); s.onOpen()
         assertEquals(2, delivered.single().size) // the older stored cards survive
+    }
+
+    @Test fun clearCancelsOutstandingDatabaseCompletionAndKeepsStoredCards() {
+        outcomes.clear()
+        val pending = PendingSuggestionStore(file)
+        val saved = MemoryDraft(MemoryType.PREFERENCE, "tea", "I prefer tea over coffee", null)
+        pending.merge(listOf(saved), now)
+
+        val databaseStarted = CountDownLatch(1)
+        val finishDatabase = CountDownLatch(1)
+        val blockedStore = object : MemoryLocalStore by store {
+            override fun entries(): List<MemoryEntry> {
+                databaseStarted.countDown()
+                check(finishDatabase.await(5, TimeUnit.SECONDS))
+                return store.entries()
+            }
+        }
+        val blockedTurns = MemoryTurns(blockedStore, MemorySync(blockedStore, { null }, { now }), { now }, ZoneId.of("UTC"), { "id" })
+        val chat = AssistantChatState()
+        val s = MemorySuggestions(scope, { blockedTurns }, { GOOD }, { chat.visible },
+            { cards -> chat.suggestions(cards, "notice", "hint") }, store = pending,
+            onOutcome = { outcomes += it }, clock = { now }, io = Dispatchers.IO)
+
+        s.onClose(snapshot(), true)
+        val completion = requireNotNull(s.job)
+        try {
+            assertTrue("suggestion pass reached its database read", databaseStarted.await(5, TimeUnit.SECONDS))
+            chat.open() // reopen while the close-time pass is still in database work
+            chat.draft = "/clear"
+            clearChatState(chat, s)
+        } finally {
+            finishDatabase.countDown()
+        }
+        runBlocking { completion.join() }
+
+        assertTrue("the cleared chat must not receive the old pass's cards", chat.turns.isEmpty())
+        assertEquals(PassOutcome.CANCELLED_SUBMIT, last())
+        assertEquals(saved, pending.take(now).single()) // clearing the chat does not clear stored suggestions
     }
 
     @Test fun passSurvivesLeavingTheLauncher() { // there is no pause hook any more: HOME leaves the pass running

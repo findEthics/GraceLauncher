@@ -114,6 +114,38 @@ class AssistantChatStateTest {
         assertEquals("", chat.turns.single().response)
         assertEquals("", chat.draft)
     }
+    @Test fun clearAndOpenLeavesFreshVisibleChatAndDropsLateReplyAndSourceResults() {
+        val chat = AssistantChatState().apply {
+            source = ChatSource.WEB
+            memoryChip = com.galaxyrio.gracelauncher.assistant.memory.MemoryChip.SAVE
+            sharedBlock = SharedBlock("shared", false)
+            toolsMenuOpen = true
+            open()
+        }
+        val earlier = chat.begin("Earlier question", false)
+        chat.update(earlier, "Earlier reply", complete = true, inContext = true)
+        chat.draft = "unsent draft"
+        chat.context(0)
+        assertTrue(chat.contextDropped)
+        val old = chat.begin("In-flight question", false)
+        chat.update(old, "partial reply", inContext = true)
+        chat.clearAndOpen()
+        assertTrue(chat.visible)
+        assertEquals("", chat.draft)
+        assertEquals(ChatSource.NONE, chat.source)
+        assertNull(chat.memoryChip)
+        assertNull(chat.sharedBlock)
+        assertFalse(chat.toolsMenuOpen)
+        assertTrue(chat.turns.isEmpty())
+        assertTrue(chat.context(1000).isEmpty())
+        assertFalse(chat.contextDropped)
+        val fresh = chat.begin("new", false)
+        chat.update(old, "late reply", complete = true, inContext = true)
+        chat.searchDetails(old, listOf(WebSource("Late", "https://example.org", "late")), "late source")
+        assertEquals(listOf(fresh), chat.turns.map { it.id })
+        assertEquals("", chat.turns.single().response)
+        assertTrue(chat.turns.single().sources.isEmpty())
+    }
     @Test fun rollingDropsCompleteOldTurnsNotCurrentOrFailedTurns() {
         val chat = AssistantChatState()
         val first = chat.begin("old", false)
@@ -333,6 +365,20 @@ class AssistantChatStateTest {
         val turn = chat.turns.single()
         assertEquals(NewsStatus.Fresh(5), turn.newsStatus); assertTrue(turn.richSources); assertFalse(turn.webSearch)
         assertEquals(ChatSource.NEWS, turn.source)
+    }
+
+    @Test fun completedCardsOnlyNewsTurnHidesProcessingButKeepsCardsReferenceableAndOutOfHistory() {
+        val chat = AssistantChatState()
+        val source = WebSource("Regional headline", "https://a.example/1", "Saved excerpt", provider = ChatSource.NEWS)
+        val id = chat.begin("Latest news", false, source = ChatSource.NEWS_WORLD)
+        chat.newsStatus(id, NewsStatus.Fresh(5)); chat.searchDetails(id, listOf(source), "")
+        chat.update(id, "", complete = true, inContext = false)
+        val turn = chat.turns.single()
+        assertFalse(shouldShowAssistantResponse(turn))
+        assertTrue(shouldShowAssistantResponse(turn.copy(complete = false))) // in-flight empty turns still show Processing
+        assertTrue(chat.context(1000).isEmpty())
+        assertEquals(SourceFollowUp.Resolved(ChatSource.NEWS_WORLD, listOf(source), listOf(1)),
+            SourceFollowUp.resolve("What does source 1 say?", listOf(turn)))
     }
 
     @Test fun regionalNewsSourceIsRamOnlyExclusiveAndKeepsItsRegionAcrossTurnsAndMinimize() {

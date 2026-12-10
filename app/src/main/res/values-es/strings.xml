@@ -2,4 +2,6 @@
 <resources>
     <!-- Calendar -->
     <string name="calendar_untitled_event">Evento sin título</string>
+    <string name="home_wifi_disconnected">Wi-Fi desconectado</string>
+    <string name="slash_clear">Iniciar un nuevo chat</string>
 </resources>

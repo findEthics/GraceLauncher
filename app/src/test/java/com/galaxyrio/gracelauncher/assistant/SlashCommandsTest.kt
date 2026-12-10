@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SlashCommandsTest {
-    private val all = listOf(WEB, NEWS, WORLD_NEWS, USA_NEWS, EU_NEWS, INDIA_NEWS, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY)
+    private val all = listOf(WEB, NEWS, WORLD_NEWS, USA_NEWS, EU_NEWS, INDIA_NEWS, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY, CLEAR)
 
     @Test fun loneSlashShowsAllRowsInFixedOrder() = assertEquals(all, slashSuggestions("/", true))
     @Test fun healthRowOnlyWithToken() = assertEquals(all - HEALTH, slashSuggestions("/", false))
@@ -21,6 +21,26 @@ class SlashCommandsTest {
         assertEquals(listOf(RECALL, REMEMBER).sortedBy { all.indexOf(it) }, slashSuggestions("/re", true))
     }
     @Test fun caseInsensitive() = assertEquals(listOf(HISTORY), slashSuggestions("/HIS", true))
+    @Test fun clearRowIsDiscoverable() = assertTrue(slashSuggestions("/cl", true).any { it.token == "clear" })
+    @Test fun clearOnlyMatchesTheBareCommand() {
+        for (input in listOf("/clear", " /CLEAR ")) assertTrue(isClearCommand(input))
+        for (input in listOf("clear", "/cleared", "/clear now", "hello /clear")) assertFalse(isClearCommand(input))
+    }
+    @Test fun onlyClearCanSubmitWhileBusy() {
+        assertTrue(canSubmitAssistantInput("/clear ", busy = true, recall = false))
+        assertFalse(canSubmitAssistantInput("hello", busy = true, recall = false))
+        assertFalse(canSubmitAssistantInput("", busy = true, recall = true))
+        assertTrue(canSubmitAssistantInput("hello", busy = false, recall = false))
+        assertTrue(canSubmitAssistantInput("", busy = false, recall = true))
+    }
+    @Test fun clearPopupSelectionPreparesCommandBeforeBusySubmit() {
+        val chat = AssistantChatState()
+        var sends = 0
+        applySlash(chat, CLEAR, busy = true) { sends++ }
+        assertEquals("/clear ", chat.draft)
+        assertEquals(0, sends)
+        assertTrue(canSubmitAssistantInput(chat.draft, busy = true, recall = false))
+    }
     @Test fun hyphenatedNotesReadHasNoLegacySourceAlias() {
         assertEquals("notes-read", NOTES.token)
         for (prefix in listOf("/notes-", "/notes-r", "/notes-read", "/NOTES-READ"))
@@ -73,6 +93,27 @@ class SlashCommandsTest {
         assertEquals(NewsRegion.INDIA, ChatSource.NEWS_INDIA.newsRegion); assertEquals(NewsRegion.WORLD, ChatSource.NEWS_WORLD.newsRegion)
         assertEquals(NewsRegion.USA, ChatSource.NEWS_USA.newsRegion); assertEquals(NewsRegion.EU, ChatSource.NEWS_EU.newsRegion)
         assertNull(ChatSource.NEWS.newsRegion); assertTrue(ChatSource.NEWS.isNews); assertTrue(ChatSource.NEWS_EU.isNews); assertFalse(ChatSource.WEB.isNews)
+    }
+    @Test fun everyRegionalCommandRetainsItsOptionalNewsQuery() {
+        val regions = listOf(
+            "/world-news" to ChatSource.NEWS_WORLD,
+            "/usa-news" to ChatSource.NEWS_USA,
+            "/eu-news" to ChatSource.NEWS_EU,
+            "/india-news" to ChatSource.NEWS_INDIA,
+        )
+        for ((command, source) in regions) {
+            assertEquals(source to "", parseRegionalNews(command))
+            assertEquals(source to "markets", parseRegionalNews("$command markets"))
+        }
+    }
+    @Test fun tappingAnyRegionalSlashRowSubmitsItsBareCommand() {
+        for (command in listOf(WORLD_NEWS, USA_NEWS, EU_NEWS, INDIA_NEWS)) {
+            val chat = AssistantChatState()
+            var sends = 0
+            applySlash(chat, command, busy = false) { sends++ }
+            assertEquals("/${command.token}", chat.draft)
+            assertEquals(1, sends)
+        }
     }
     @Test fun regionalAliasRejectsLookalikesAndOtherCommands() {
         for (s in listOf("/india-newsx", "/india-news-x", "/india-news.", "/india", "/news", "/news india", "/usa-new", "x /usa-news", "/uk-news"))

@@ -2,4 +2,6 @@
 <resources>
     <!-- Calendar -->
     <string name="calendar_untitled_event">無題の予定</string>
+    <string name="home_wifi_disconnected">Wi-Fi未接続</string>
+    <string name="slash_clear">新しいチャットを開始</string>
 </resources>

@@ -22,6 +22,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+internal fun clearChatState(chat: AssistantChatState, suggestions: MemorySuggestions) {
+    suggestions.onSubmit()
+    chat.clearAndOpen()
+}
+
 /** One retained engine owner; chat text stays in RAM and inference never has a cloud fallback. */
 class AssistantController(private val context: Context, private val scope: CoroutineScope) {
     val files = ModelFiles(context)
@@ -111,7 +116,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     fun showSendButton(value: Boolean) { prefs.edit().putBoolean("show_send_button", value).apply() }
     fun suggestOnClose(value: Boolean) { prefs.edit().putBoolean("suggest_on_close", value).apply() }
     fun ready(model: AssistantModel = selected) = files.ready(model)
-    var downloading = false; private set
+    var downloading by mutableStateOf(false); private set
     fun download(model: AssistantModel, token: String) {
         if (busy) return
         require(model == selected)
@@ -124,7 +129,7 @@ class AssistantController(private val context: Context, private val scope: Corou
                 status = "Model verified and ready"
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { status = e.message?.takeIf { !it.contains("http") && !it.contains(token.takeIf { t -> t.isNotBlank() } ?: "\u0000") } ?: "Download failed; check access and storage" }
-            finally { downloading = false; if (id == generation) busy = false }
+            finally { if (id == generation) { downloading = false; busy = false } }
         }
     }
     /** Delete-then-download: peak disk is one model. Caller confirms first; no-op while busy or for the current model. */
@@ -248,16 +253,17 @@ class AssistantController(private val context: Context, private val scope: Corou
 
     /** The same entry point handles IME and hardware Enter; a busy send is never queued. */
     fun submit() {
-        if (!enabled || busy) return
+        if (!enabled) return
+        if (isClearCommand(chat.draft)) { clearChat(); return }
+        if (busy) return
         if (chat.draft.isBlank() && chat.memoryChip != MemoryChip.RECALL) return
-        // "/india-news [x]" etc.: pin that region's News source and ask immediately (bare = latest headlines). Parsed before every
-        // other text command, and the rest is only a News question (never a slash command or "source N").
+        // "/india-news [x]" etc.: pin that region and render its cards immediately (bare = latest headlines). The rest
+        // remains the regional News query, never a slash command, source reference, or model prompt.
         parseRegionalNews(chat.draft)?.let { (source, rest) ->
             if (chat.sharedBlock != null) { chat.source = source; chat.draft = rest; return } // shared text must never become a News query
-            if (!ready()) { status = "Download an assistant model in Advanced settings"; return }
             chat.source = source
             chat.draft = rest.ifBlank { context.getString(R.string.assistant_news_latest_request) }
-            run(chat.draft, chat.draft, null, newsQuestion = true)
+            run(chat.draft, chat.draft, null, newsQuestion = true, cardsOnly = true)
             return
         }
         // "/web x", "/wikipedia x", "/wiki x", "/health x": select that source for the session and send only "x".
@@ -277,12 +283,19 @@ class AssistantController(private val context: Context, private val scope: Corou
         run(chat.draft, chat.draft, null)
     }
 
+    // Unlike Back, /clear keeps the composer mounted and skips close-only memory suggestions.
+    private fun clearChat() {
+        if (!downloading) { cancel(); status = "" }
+        clearChatState(chat, suggestions)
+    }
+
     /** [input] is what the model receives; [request] is the transcript label (the same text unless [shared]). */
-    private fun run(input: String, request: String, shared: SharedTurn?, newsQuestion: Boolean = false) {
+    private fun run(input: String, request: String, shared: SharedTurn?, newsQuestion: Boolean = false, cardsOnly: Boolean = false) {
         val source = if (shared == null) notesTurnSource(chat.source, notesAvailable, input, chat.turns.lastOrNull()?.request)
             else chat.source.takeIf { !it.isNews } ?: ChatSource.NONE // shared text must never become a News/Tavily query
         // "source N" is resolved here from RAM, never by Gemma: no search, no network, whatever the chip says.
-        val followUp = if (shared == null && !newsQuestion) SourceFollowUp.resolve(input, chat.turns) else null
+        require(!cardsOnly || source.newsRegion != null)
+        val followUp = if (shared == null && !newsQuestion && !cardsOnly) SourceFollowUp.resolve(input, chat.turns) else null
         val health = source == ChatSource.HEALTH && followUp !is SourceFollowUp.Resolved
         val news = source.isNews && followUp !is SourceFollowUp.Resolved
         val webSearch = (source != ChatSource.NONE && source != ChatSource.HEALTH && !source.isNews) || followUp is SourceFollowUp.Resolved
@@ -313,10 +326,10 @@ class AssistantController(private val context: Context, private val scope: Corou
                 }
                 // The prefetch block (<=400 tokens) comes out of the history share; evidence budgets are unchanged.
                 val historyBudget = historyContextTokens(inputTokens, reserve)
-                val block = memoryBlockFor(request, minOf(MEMORY_BLOCK_MAX_TOKENS, historyBudget / 2))
+                val block = if (cardsOnly) "" else memoryBlockFor(request, minOf(MEMORY_BLOCK_MAX_TOKENS, historyBudget / 2))
                 val blockTokens = estimateTokens(block)
                 if (blockTokens > 0) chat.markMemoryUsed(turn)
-                val history = chat.context(historyBudget - blockTokens)
+                val history = if (cardsOnly) emptyList() else chat.context(historyBudget - blockTokens)
                 val webBudget = if (webSearch || news) minOf(MAX_WEB_CONTEXT_TOKENS,
                     CHAT_INPUT_TOKENS - inputTokens - usedHistoryTokens(history) - blockTokens) else 0
                 status = ""
@@ -336,18 +349,26 @@ class AssistantController(private val context: Context, private val scope: Corou
                     return@launch
                 }
                 if (news) {
-                    // One tool-free, streamed pass; evidence is never stored in history. Memory goes only to the system text.
-                    val ran = NewsTurn(newsRepository, TavilySearch::search, noNewsMessage = context.getString(R.string.assistant_news_unavailable),
+                    // Normal News questions summarize; regional slash commands only render the app-owned cards.
+                    val newsTurn = NewsTurn(newsRepository, TavilySearch::search, noNewsMessage = context.getString(R.string.assistant_news_unavailable),
                         noRegionMessage = source.newsRegion?.let { context.getString(R.string.assistant_news_region_empty, context.getString(regionNewsLabel(source))) }
                             ?: context.getString(R.string.assistant_news_unavailable))
-                        .run(input, webBudget,
-                            onSources = { sources, newsStatus -> withContext(Dispatchers.Main.immediate) {
-                                if (id == generation) { chat.searchDetails(turn, sources, ""); chat.newsStatus(turn, newsStatus) }
-                            } },
-                            infer = { system, evidence -> inferChat(evidence, history, onResponse, systemWithMemory(modelNewsInstructions(selected, system), block)) },
-                            onEmpty = { message -> withContext(Dispatchers.Main.immediate) { if (id == generation) complete(turn, message) } },
-                            region = source.newsRegion)
+                    val onNewsSources: suspend (List<WebSource>, NewsStatus) -> Unit = { sources, newsStatus -> withContext(Dispatchers.Main.immediate) {
+                        if (id == generation) { chat.searchDetails(turn, sources, ""); chat.newsStatus(turn, newsStatus) }
+                    } }
+                    val onNewsEmpty: suspend (String) -> Unit = { message -> withContext(Dispatchers.Main.immediate) {
+                        if (id == generation) complete(turn, message)
+                    } }
+                    val ran = if (cardsOnly) newsTurn.runRegionalCardsOnly(input, requireNotNull(source.newsRegion), webBudget,
+                        onNewsSources, onNewsEmpty)
+                    else newsTurn.run(input, webBudget, onNewsSources,
+                        { system, evidence -> inferChat(evidence, history, onResponse, systemWithMemory(modelNewsInstructions(selected, system), block)) },
+                        onNewsEmpty, source.newsRegion)
                     if (!ran) return@launch
+                    if (cardsOnly) {
+                        if (id == generation) { chat.update(turn, "", complete = true, inContext = false); status = "" }
+                        return@launch
+                    }
                     val response = chat.response(turn)
                     require(response.isNotBlank()) { "No reply produced. No action performed." }
                     if (id == generation) { chat.update(turn, response, complete = true, inContext = true); status = "" }
@@ -741,7 +762,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         val turn = activeTurn
         runCatching { conversation?.cancelProcess() }
         job?.cancel(); job = null
-        busy = false; activeTurn = null
+        busy = false; downloading = false; activeTurn = null
         if (turn != null) {
             val partial = chat.response(turn)
             chat.update(turn, if (partial.isBlank()) "Cancelled; nothing executed." else "$partial\n\nResponse stopped. No action performed.", complete = true)

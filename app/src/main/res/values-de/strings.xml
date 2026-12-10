@@ -28,6 +28,7 @@
     <string name="jump_to_section">Zu %1$s springen</string>
     <string name="date_calendar_action">%1$s. Kalender öffnen oder verbinden</string>
     <string name="clock_action">%1$s. Uhr öffnen</string>
+    <string name="home_wifi_disconnected">WLAN nicht verbunden</string>
     <string name="settings_clock">Uhr</string>
     <string name="clock_choose_app_description">Wähle aus, welche App geöffnet wird, wenn du auf die Uhr auf dem Startbildschirm tippst.</string>
     <string name="clock_default_app">Standard-Uhr-App</string>
@@ -491,6 +492,7 @@
     <string name="slash_forget">Notiz vergessen (Verlauf bleibt)</string>
     <string name="slash_purge">Notiz dauerhaft entfernen</string>
     <string name="slash_history">Verlauf einer Notiz anzeigen</string>
+    <string name="slash_clear">Neuen Chat starten</string>
     <string name="memory_chip_remove">%1$s entfernen</string>
     <string name="memory_card_save">Notiz prüfen, dann speichern. Ohne Speichern wird nichts gesichert.</string>
     <string name="memory_card_pick">Notiz auswählen:</string>

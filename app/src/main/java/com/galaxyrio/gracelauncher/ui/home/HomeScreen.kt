@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -383,7 +384,8 @@ internal fun HomeClockHeader(
     )
     val hasAgenda = showCalendar && events.isNotEmpty()
     val ringer = ringerIcon(rememberRingerMode())
-    val hasStatus = battery != null || weather?.temperature != null || ringer != null
+    val wifiIcon = rememberWifiDisconnectedIcon()
+    val hasStatus = battery != null || weather?.temperature != null || ringer != null || wifiIcon != null
     val calendarModifier = Modifier
         .semantics { contentDescription = dateDescription }
         .clip(LauncherLayout.RowShape)
@@ -445,16 +447,20 @@ internal fun HomeClockHeader(
             if (battery != null) Text(
                 text = "$battery%",
                 modifier = Modifier.alignByBaseline().testTag("${dateTag}_battery_text"),
-                color = appearance.text,
+                color = batteryPercentageColor(battery, appearance.text, MaterialTheme.colorScheme.error),
                 style = dateStyle,
                 maxLines = 1,
             )
-            if (weather?.temperature != null) {
+            if (wifiIcon != null) {
                 if (battery != null) Spacer(Modifier.width(10.dp))
+                HomeWifiIndicator(wifiIcon, MaterialTheme.colorScheme.error, dateStyle, Modifier.alignByBaseline())
+            }
+            if (weather?.temperature != null) {
+                if (battery != null || wifiIcon != null) Spacer(Modifier.width(10.dp))
                 HomeWeather(weather, appearance.text, dateStyle, Modifier.alignByBaseline())
             }
             if (ringer != null) {
-                if (battery != null || weather?.temperature != null) Spacer(Modifier.width(10.dp))
+                if (battery != null || wifiIcon != null || weather?.temperature != null) Spacer(Modifier.width(10.dp))
                 HomeRinger(ringer, appearance.text, dateStyle, Modifier.alignByBaseline())
             }
         }
@@ -509,6 +515,9 @@ internal fun HomeClockHeader(
         }
     }
 }
+
+internal fun batteryPercentageColor(level: Int?, normal: Color, error: Color): Color =
+    if (level in 0..20) error else normal
 
 @Composable
 private fun ScheduleLine(event: ScheduleEvent, now: Instant) {

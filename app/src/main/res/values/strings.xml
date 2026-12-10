@@ -634,6 +634,7 @@
     <string name="assistant_model_no_space">Not enough free storage to switch models. Nothing was changed.</string>
     <string name="home_ringer_vibrate">Vibrate mode</string>
     <string name="home_ringer_silent">Silent mode</string>
+    <string name="home_wifi_disconnected">Wi-Fi disconnected</string>
     <string name="assistant_ready">Verified and ready</string>
     <string name="assistant_download">Download model</string>
     <string name="assistant_delete">Delete model</string>
@@ -775,6 +776,7 @@
     <string name="slash_forget">Forget a note (history kept)</string>
     <string name="slash_purge">Permanently remove a note</string>
     <string name="slash_history">Show a note\'s history</string>
+    <string name="slash_clear">Start a fresh chat</string>
     <string name="memory_chip_remove">Remove %1$s</string>
     <string name="memory_card_save">Review the note, then Save. Nothing is stored until you save.</string>
     <string name="memory_card_pick">Pick a note:</string>

@@ -191,4 +191,6 @@
     <string name="settings_folder_both">Preferiti e lista app</string>
     <string name="settings_folder_nowhere">Non mostrato</string>
     <string name="settings_folder_at_bottom">Metti in fondo</string>
+    <string name="home_wifi_disconnected">Wi-Fi non connesso</string>
+    <string name="slash_clear">Avvia una nuova chat</string>
 </resources>

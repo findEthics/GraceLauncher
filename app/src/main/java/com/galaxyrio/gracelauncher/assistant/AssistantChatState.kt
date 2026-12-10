@@ -103,7 +103,9 @@ class AssistantChatState {
         turns = turns.map { if (it.id == turn) it.copy(notesProposals = it.notesProposals.map { p -> if (p.id == proposal.id) proposal else p }) else it }
     }
     fun minimize() { visible = false }
-    fun clear() { visible = false; draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.NONE; memoryChip = null; sharedBlock = null; toolsMenuOpen = false }
+    fun clear() { reset(); visible = false }
+    internal fun clearAndOpen() { reset(); visible = true }
+    private fun reset() { draft = ""; turns = emptyList(); contextDropped = false; source = ChatSource.NONE; memoryChip = null; sharedBlock = null; toolsMenuOpen = false }
     internal fun applyShortcut(shortcut: ChatShortcut) = when (shortcut) {
         ChatShortcut.TOOLS -> toolsMenuOpen = !toolsMenuOpen
         ChatShortcut.CLEAR_CHIPS -> { source = ChatSource.NONE; memoryChip = null; toolsMenuOpen = false }
