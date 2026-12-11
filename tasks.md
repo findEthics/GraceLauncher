@@ -1,5 +1,10 @@
 # Tasks
 
+## 2026-12-11 Repository audit fixes #17 and #19
+- **#17 implemented:** On profile changes, reconcile Work previews with the [connected listener’s active-notification snapshot](https://developer.android.com/reference/android/service/notification/NotificationListenerService#getActiveNotifications()). Recovered previews get new revisions; personal previews keep theirs. An unavailable snapshot drops cached Work previews and actions.
+- **#19 implemented:** English and Chinese store descriptions distinguish on-device inference from model downloads and optional online sources and memory sync. Wording checked against the manifest and feature behavior; both description diffs pass whitespace checks.
+- **Verification:** JVM **936/936**, lint (0 errors), and both debug builds passed. `emulator-5590`: same-certificate updates with matching installed hashes; `AppNotificationStoreTest` **27/27** passed, including the synthetic unlock-without-repost case. The personal-preview assertion failed before the Work-only refresh and passed after it. Real Work-profile broadcast delivery remains unverified; the AVD has no managed profile. Logs and hashes: `app/build/reports/audit-17-19/`.
+
 ## 2026-12-11 Release 1.2.25/33 — signed source snapshot; commit pending
 - Bumped from 1.2.24/32 for Ask Grace attachments, PDF OCR, and compact common-Send composer. Built from the intended source snapshot over `960be4379ce68cba58e0b4c8571f07dacc57a74d`; exact files/hashes in ignored `app/build/reports/release-1.2.25/source-snapshot.json`. Source commit pending: this helper cannot commit or push. No device contact.
 - JDK21 JVM **936/936 PASS**, `lintDebug` PASS (0 errors, 935 warnings, 0 NewApi), `assembleRelease`/R8 PASS. Signed APK `app/build/reports/release-1.2.25/GraceLauncher-1.2.25-signed.apk`, **93,335,143 B**, SHA-256 `2faaeb3692f2ff7a0c2cc6c50cb7b1390f349140040c07f4ed94acb32e03ce34`; existing `7c928de3…83a0b` certificate, v2/v3, ZIP 16 KiB alignment, package/version/nondebuggable, OCR asset hash, and targeted DEX retention PASS.

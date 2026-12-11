@@ -311,6 +311,40 @@ class AppNotificationStoreTest {
         }
     }
 
+    @Test fun activeSnapshotRestoresUnlockedWorkPreviewAndFailureKeepsPersonalOnly() = main {
+        val workUser = UserHandle.getUserHandleForUid(1_000_000)
+        val workSerial = 77L
+        var profileAvailable = false
+        val personalSbn = sbn(814)
+        val workSbn = sbn(814, user = workUser)
+        store.connected(listOf(personalSbn), resolveWorkProfileSerial = { user ->
+            if (user == workUser && profileAvailable) workSerial else null
+        }) { cancelled += it; true }
+        store.posted(workSbn) // Dropped because the profile is still locked/unavailable.
+        val personalPreview = notifications().single()
+        assertEquals(personalSbn.key, personalPreview.key)
+
+        profileAvailable = true
+        store.resnapshotWork(listOf(workSbn))
+        assertEquals(listOf(personalPreview), notifications().filter { it.userSerial == null })
+        val workPreview = notifications().single { it.key == workSbn.key }
+        assertEquals(workSerial, workPreview.userSerial)
+
+        store.resnapshotWork(null) // A failed snapshot must not revive cached work content.
+        assertEquals(listOf(personalPreview), notifications())
+        assertFalse(store.dismiss(workPreview.key, workPreview.revision))
+        store.refreshProfileVisibility()
+        assertEquals(listOf(personalSbn.key), notifications().map { it.key })
+
+        store.resnapshotWork(listOf(personalSbn, workSbn))
+        val refreshedPersonal = notifications().single { it.key == personalSbn.key }
+        val refreshedWork = notifications().single { it.key == workSbn.key }
+        assertEquals(personalPreview, refreshedPersonal)
+        assertNotEquals(workPreview.revision, refreshedWork.revision)
+        assertFalse(store.dismiss(workPreview.key, workPreview.revision))
+        assertTrue(store.dismiss(personalPreview.key, personalPreview.revision))
+    }
+
     @Test fun disconnectClearsPrivateContentAndReconnectRebuildsOnlyCurrentNotifications() = main {
         store.posted(sbn(1))
         val old = notifications().single()

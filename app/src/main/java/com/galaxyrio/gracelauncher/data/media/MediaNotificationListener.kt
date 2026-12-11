@@ -136,7 +136,11 @@ class MediaNotificationListener : NotificationListenerService() {
         if (profileReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                runCatching { resnapshotRing(activeNotifications.orEmpty().toList()) }.onFailure { ringNotifications.disconnected() }
+                val snapshot = runCatching { activeNotifications?.toList() }
+                runCatching { appNotifications.resnapshotWork(snapshot.getOrNull()) }
+                    .onFailure { runCatching { appNotifications.resnapshotWork(null) } }
+                runCatching { resnapshotRing(snapshot.getOrThrow().orEmpty()) }
+                    .onFailure { ringNotifications.disconnected() }
             }
         }
         val filter = IntentFilter().apply { RING_PROFILE_ACTIONS.forEach(::addAction) }

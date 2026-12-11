@@ -6,6 +6,8 @@ Grace Launcher is a free and open-source Android launcher with a clean, list-bas
 • Customize colors, icons and folders with Material You.
 • See the weather with Breezy Weather, installed and configured separately.
 
-No ads or tracking. Grace Launcher does not request Internet access. Calendar and notification access are optional and enable the corresponding features.
+Assistant inference runs on-device. Internet access is used for model downloads and optional online features, including Web, Wikipedia, News, Health, and memory sync when configured.
+
+No ads or tracking. Calendar and notification access are optional and enable the corresponding features.
 
 Requires Android 9 or later.

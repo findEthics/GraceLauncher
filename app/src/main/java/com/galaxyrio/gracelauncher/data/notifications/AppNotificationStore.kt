@@ -79,16 +79,20 @@ internal class AppNotificationStore {
         resolveWorkProfileSerial: (UserHandle) -> Long? = { null },
         cancelNotification: (String) -> Boolean,
     ) {
-        entries.clear()
-        children.clear()
         cancel = cancelNotification
         this.resolveWorkProfileSerial = resolveWorkProfileSerial
         visible = { true }
-        notifications.forEach { sbn ->
-            trackChild(sbn)
-            parse(sbn)?.let { entries[sbn.key] = it }
+        replaceActiveNotifications(notifications)
+    }
+
+    fun resnapshotWork(notifications: List<StatusBarNotification>?) {
+        if (cancel == null) return
+        if (notifications == null) {
+            entries.entries.removeAll { it.value.display.userSerial != null }
+            publish()
+            return
         }
-        publish()
+        replaceActiveNotifications(notifications, workOnly = true)
     }
 
     fun posted(sbn: StatusBarNotification) {
@@ -142,9 +146,25 @@ internal class AppNotificationStore {
         }
     }
 
-    private fun trackChild(sbn: StatusBarNotification) {
-        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) children.remove(sbn.key)
-        else children[sbn.key] = NotificationGroup(sbn.user, sbn.packageName, sbn.groupKey)
+    private fun trackChild(sbn: StatusBarNotification, target: MutableMap<String, NotificationGroup> = children) {
+        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) target.remove(sbn.key)
+        else target[sbn.key] = NotificationGroup(sbn.user, sbn.packageName, sbn.groupKey)
+    }
+
+    private fun replaceActiveNotifications(notifications: List<StatusBarNotification>, workOnly: Boolean = false) {
+        val personalUser = Process.myUserHandle()
+        val nextEntries = linkedMapOf<String, Entry>()
+        val nextChildren = mutableMapOf<String, NotificationGroup>()
+        notifications.forEach { sbn ->
+            if (workOnly && sbn.user == personalUser) return@forEach
+            trackChild(sbn, nextChildren)
+            parse(sbn)?.let { nextEntries[sbn.key] = it }
+        }
+        entries.entries.removeAll { !workOnly || it.value.profileUser != personalUser }
+        children.entries.removeAll { !workOnly || it.value.user != personalUser }
+        entries.putAll(nextEntries)
+        children.putAll(nextChildren)
+        publish()
     }
 
     fun open(context: Context, key: String, revision: Long): Boolean {
