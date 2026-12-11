@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SlashCommandsTest {
-    private val all = listOf(WEB, NEWS, WORLD_NEWS, USA_NEWS, EU_NEWS, INDIA_NEWS, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY, CLEAR)
+    private val all = listOf(WEB, PHOTOS, NEWS, WORLD_NEWS, USA_NEWS, EU_NEWS, INDIA_NEWS, WIKIPEDIA, HEALTH, TODO, NOTE, REMEMBER, RECALL, FORGET, PURGE, HISTORY, CLEAR)
 
     @Test fun loneSlashShowsAllRowsInFixedOrder() = assertEquals(all, slashSuggestions("/", true))
     @Test fun healthRowOnlyWithToken() = assertEquals(all - HEALTH, slashSuggestions("/", false))

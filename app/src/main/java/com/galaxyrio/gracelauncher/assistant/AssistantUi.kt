@@ -130,6 +130,7 @@ private fun SlashCommand.chip(): MemoryChip? = when (this) {
 
 private fun SlashCommand.source(): ChatSource? = when (this) {
     SlashCommand.WEB -> ChatSource.WEB
+    SlashCommand.PHOTOS -> ChatSource.PHOTOS
     SlashCommand.NEWS -> ChatSource.NEWS
     SlashCommand.WIKIPEDIA -> ChatSource.WIKIPEDIA
     SlashCommand.HEALTH -> ChatSource.HEALTH
@@ -152,6 +153,7 @@ internal fun assistantSlashSuggestions(
 
 private fun SlashCommand.description() = when (this) {
     SlashCommand.WEB -> R.string.slash_web
+    SlashCommand.PHOTOS -> R.string.slash_photos
     SlashCommand.NEWS -> R.string.slash_news
     SlashCommand.WORLD_NEWS -> R.string.slash_world_news
     SlashCommand.USA_NEWS -> R.string.slash_usa_news
@@ -208,6 +210,7 @@ internal fun regionNewsLabel(source: ChatSource) = when (source) {
 private fun sourceLabel(source: ChatSource) = when (source) {
     ChatSource.NEWS_WORLD, ChatSource.NEWS_USA, ChatSource.NEWS_EU, ChatSource.NEWS_INDIA -> regionNewsLabel(source)
     ChatSource.WIKIPEDIA -> R.string.assistant_wikipedia
+    ChatSource.PHOTOS -> R.string.assistant_photos
     ChatSource.HEALTH -> R.string.assistant_health
     ChatSource.NOTES -> R.string.assistant_notes
     ChatSource.NEWS -> R.string.assistant_news
@@ -240,6 +243,9 @@ internal fun AssistantChatWindow(
     onAttachmentPageRangeChanged: (String, String) -> Unit = { _, _ -> },
 ) {
     BackHandler(onBack = onClose)
+    val busy = busy || chat.photos.busy
+    val canCancel = canCancel || chat.photos.busy
+    val removePhotosDescription = stringResource(R.string.photos_remove)
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val scroll = rememberLazyListState()
@@ -393,6 +399,7 @@ internal fun AssistantChatWindow(
             }
             if (status.isNotBlank() && status != chat.turns.lastOrNull()?.takeIf { it.complete }?.response)
                 Text(status, sideInsets.padding(horizontal = 16.dp).testTag("assistant_status"), style = MaterialTheme.typography.bodySmall)
+            if (chat.source == ChatSource.PHOTOS) PhotoResults(chat.photos)
             // Shared block, chips and slash popup stay directly above the strip.
             Column(sideInsets.fillMaxWidth().padding(horizontal = 16.dp)) {
                 chat.sharedBlock?.let { block -> SharedBlockView(block, chat.source != ChatSource.NONE, busy,
@@ -407,8 +414,8 @@ internal fun AssistantChatWindow(
                     if (chat.source != ChatSource.NONE) InputChip(selected = true,
                         onClick = { chat.source = ChatSource.NONE },
                         label = { Text(stringResource(sourceLabel(chat.source))) }, trailingIcon = { Text("×") },
-                        modifier = Modifier.testTag(when (chat.source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; ChatSource.NOTES -> "assistant_notes_chip"; ChatSource.NEWS, ChatSource.NEWS_WORLD, ChatSource.NEWS_USA, ChatSource.NEWS_EU, ChatSource.NEWS_INDIA -> "assistant_news_chip"; else -> "assistant_web_chip" })
-                            .semantics { contentDescription = when (chat.source) { ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; ChatSource.NOTES -> removeNotesDescription; ChatSource.NEWS -> removeNewsDescription
+                        modifier = Modifier.testTag(when (chat.source) { ChatSource.PHOTOS -> "assistant_photos_chip"; ChatSource.WIKIPEDIA -> "assistant_wikipedia_chip"; ChatSource.HEALTH -> "assistant_health_chip"; ChatSource.NOTES -> "assistant_notes_chip"; ChatSource.NEWS, ChatSource.NEWS_WORLD, ChatSource.NEWS_USA, ChatSource.NEWS_EU, ChatSource.NEWS_INDIA -> "assistant_news_chip"; else -> "assistant_web_chip" })
+                            .semantics { contentDescription = when (chat.source) { ChatSource.PHOTOS -> removePhotosDescription; ChatSource.WIKIPEDIA -> removeWikipediaDescription; ChatSource.HEALTH -> removeHealthDescription; ChatSource.NOTES -> removeNotesDescription; ChatSource.NEWS -> removeNewsDescription
                             ChatSource.NEWS_WORLD, ChatSource.NEWS_USA, ChatSource.NEWS_EU, ChatSource.NEWS_INDIA -> removeRegionDescription
                             else -> removeWebDescription } })
                 }
@@ -511,7 +518,7 @@ internal fun AssistantChatWindow(
                                 shape = RoundedCornerShape(28.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.onPreviewKeyEvent(handleShortcut).testTag("assistant_tools_menu")) {
-                                for (source in listOf(ChatSource.WEB, ChatSource.NEWS, ChatSource.WIKIPEDIA) +
+                                for (source in listOf(ChatSource.WEB, ChatSource.PHOTOS, ChatSource.NEWS, ChatSource.WIKIPEDIA) +
                                     (if (healthAvailable) listOf(ChatSource.HEALTH) else emptyList()) +
                                     (if (notesAvailable) listOf(ChatSource.NOTES) else emptyList())) {
                                     val interaction = remember { MutableInteractionSource() }
@@ -519,7 +526,7 @@ internal fun AssistantChatWindow(
                                         leadingIcon = { Checkbox(checked = chat.source == source, onCheckedChange = null) },
                                         onClick = { chat.source = if (chat.source == source) ChatSource.NONE else source; chat.toolsMenuOpen = false },
                                         interactionSource = interaction,
-                                        modifier = Modifier.highlightWhenActive(interaction).testTag(when (source) { ChatSource.WIKIPEDIA -> "assistant_wikipedia_option"; ChatSource.HEALTH -> "assistant_health_option"; ChatSource.NOTES -> "assistant_notes_option"; ChatSource.NEWS -> "assistant_news_option"; else -> "assistant_web_search_option" }).semantics {
+                                        modifier = Modifier.highlightWhenActive(interaction).testTag(when (source) { ChatSource.PHOTOS -> "assistant_photos_option"; ChatSource.WIKIPEDIA -> "assistant_wikipedia_option"; ChatSource.HEALTH -> "assistant_health_option"; ChatSource.NOTES -> "assistant_notes_option"; ChatSource.NEWS -> "assistant_news_option"; else -> "assistant_web_search_option" }).semantics {
                                             role = Role.Checkbox; toggleableState = ToggleableState(chat.source == source)
                                         })
                                 }

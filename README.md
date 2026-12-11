@@ -33,7 +33,8 @@
 - **Customize app shortcuts and widgets** — edit app shortcut popups with your choice of apps and shortcuts, place widgets inside them, or add and resize a widget on the home screen.
 - **Keep your day in view** — read notifications on the home screen and check an integrated calendar agenda with weather forecasts.
 - **Control your music** — manage active media playback directly from the home screen.
-- **Stay private** — no advertising, tracking, or network permission; launcher data stays on your device.
+- **Ask about attachments** — attach or share PDF, DOCX, image, plain text, or Markdown files to Ask Grace. Scanned English PDFs use on-device OCR; for a ready PDF attached directly, blank Send summarizes and typed prompts ask questions. Encrypted PDFs are unsupported, and large documents may need a narrower page range.
+- **Stay private** — no advertising or tracking.
 
 Built with Kotlin, Jetpack Compose, and Material You. The list-based layout takes inspiration from [Niagara Launcher](https://niagaralauncher.app/).
 
@@ -75,7 +76,9 @@ The APK will be generated at `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Privacy
 
-Grace Launcher does not request Android's `INTERNET` permission and contains no advertising or tracking. All launcher data is stored locally on your device.
+The offline assistant's model inference runs on-device. Grace Launcher also requests Android's `INTERNET` permission for optional online features and model downloads.
+
+Attachment text extraction, including PDF OCR, and model inference run on-device. A selected file is temporarily staged in the app's private cache; prepared attachment text is kept only in memory.
 
 Calendar permission and notification access are optional. Calendar permission enables the agenda; notification access enables home screen notifications and controls for active media sessions. Weather is supplied by the separately installed Breezy Weather app.
 

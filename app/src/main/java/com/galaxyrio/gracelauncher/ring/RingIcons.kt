@@ -8,6 +8,25 @@ import android.graphics.drawable.Drawable
 import android.os.Process
 import android.os.UserHandle
 
+/** A failed profile-scoped load stays unavailable; never retry another user's same-package asset. */
+internal fun <U, T> ringProfileAsset(
+    item: RingItem<U>,
+    owner: U,
+    ownerAsset: (RingItem<U>) -> T?,
+    profileAsset: (RingItem<U>) -> T?,
+): T? = runCatching { if (item.user == owner) ownerAsset(item) else profileAsset(item) }.getOrNull()
+
+/** White conversion can hide small-glyph badge details, so work-profile artwork takes priority. */
+internal fun <U, T> ringWhiteAsset(
+    item: RingItem<U>,
+    owner: U,
+    smallIcon: (RingItem<U>) -> T?,
+    badgedArtwork: (RingItem<U>) -> T?,
+): T? {
+    fun artworkOrNull() = runCatching { badgedArtwork(item) }.getOrNull()
+    return if (item.user == owner) smallIcon(item) ?: artworkOrNull() else artworkOrNull() ?: smallIcon(item)
+}
+
 /**
  * Resolves one tray symbol per [RingItem] into a small bitmap (RAM only, rebuilt per eligible set, never per frame).
  * Stock icons only (no customized launcher artwork, no URI/file/network loading).
@@ -26,7 +45,8 @@ internal class RingIconCache(private val context: Context) {
             try { pixels(sample) } finally { sample.recycle() }
         } },
         white = { item, size -> runCatching {
-            val raw = symbol(item) ?: artwork(item, true) ?: return@runCatching null
+            val raw = ringWhiteAsset(item, Process.myUserHandle(),
+                smallIcon = { symbol(it) }, badgedArtwork = { artwork(it, true) }) ?: return@runCatching null
             white(raster(raw, size))
         }.getOrNull() },
         bitmap = ::bitmapOf,
@@ -40,11 +60,15 @@ internal class RingIconCache(private val context: Context) {
     fun clear() = cache.clear()
 
     private fun symbol(item: RingItem<UserHandle>): Drawable? {
-        // Cross-user resources need permission we do not request; Color uses a dot, White keeps badged artwork.
-        val own = item.user == Process.myUserHandle()
-        return if (own) item.icon?.let { icon ->
-            runCatching { context.createPackageContext(icon.packageName, 0).getDrawable(icon.resId) }.getOrNull()
-        } else null
+        val icon = item.icon?.takeIf { it.packageName == item.packageName } ?: return null
+        return ringProfileAsset(item, Process.myUserHandle(),
+            ownerAsset = { context.createPackageContext(icon.packageName, 0).getDrawable(icon.resId) },
+            profileAsset = { work ->
+                val appInfo = context.getSystemService(LauncherApps::class.java)
+                    ?.getApplicationInfo(work.packageName, 0, work.user) ?: return@ringProfileAsset null
+                context.packageManager.getDrawable(icon.packageName, icon.resId, appInfo)
+            },
+        )
     }
 
     /** Stock app artwork; badged for non-owner profiles when [badged]. */
@@ -52,8 +76,15 @@ internal class RingIconCache(private val context: Context) {
         val launcherApps = context.getSystemService(LauncherApps::class.java)
         val activity = launcherApps?.getActivityList(item.packageName, item.user)?.firstOrNull()
         if (activity != null) return if (badged) activity.getBadgedIcon(0) else activity.getIcon(0)
-        if (item.user != Process.myUserHandle()) return null
-        return context.packageManager.getApplicationIcon(item.packageName)
+        return ringProfileAsset(item, Process.myUserHandle(),
+            ownerAsset = { context.packageManager.getApplicationIcon(it.packageName) },
+            profileAsset = { work ->
+                val appInfo = launcherApps?.getApplicationInfo(work.packageName, 0, work.user)
+                    ?: return@ringProfileAsset null
+                val icon = appInfo.loadUnbadgedIcon(context.packageManager)
+                if (badged) context.packageManager.getUserBadgedIcon(icon, work.user) else icon
+            },
+        )
     }
 
     private fun raster(d: Drawable, px: Int): Bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888).also {

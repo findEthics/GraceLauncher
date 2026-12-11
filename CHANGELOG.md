@@ -1,10 +1,23 @@
 # Changelog
 
+## 1.3.0
+
+- Added the optional `/photos` source for local photo searches through Lumen, with removable source selection and thumbnails that open in Lumen.
+- Moved notification-ring position and size controls into the preview.
+- Improved work-profile notification-ring icon loading and badged artwork selection.
+
 ## 1.2.25
 
 - Added Ask Grace attachments for PDF, DOCX, images, plain text, and Markdown, including Android sharing.
 - Added on-device English OCR for scanned PDFs. Send with a blank prompt summarizes a prepared PDF; typed prompts ask questions about it.
 - Kept attachment controls compact while preserving the existing Send and keyboard actions.
+
+## 1.2.23
+
+- Added a red crossed Wi-Fi indicator when the device is not associated with Wi-Fi, and a red battery percentage at 20% or below, including while charging.
+- Added `/clear` to reset the open assistant chat without deleting saved data; pending replies and memory suggestions are cancelled.
+- Added regional News commands (`/world-news`, `/usa-news`, `/eu-news`, `/india-news`) that show cards/status without a generated summary. `/news` still selects News for summarized follow-up messages.
+- Kept the screen awake only while the assistant is visible or an active model download is shown on its screen.
 
 ## 1.2.10
 

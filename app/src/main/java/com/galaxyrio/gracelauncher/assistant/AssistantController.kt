@@ -42,6 +42,8 @@ internal fun clearChatState(chat: AssistantChatState, suggestions: MemorySuggest
 class AssistantController(private val context: Context, private val scope: CoroutineScope) {
     val files = ModelFiles(context)
     val chat = AssistantChatState()
+    private val photoClient = PhotoClient(context)
+    private var photoJob: Job? = null
     private val prefs = context.getSharedPreferences("offline_assistant", Context.MODE_PRIVATE)
     var enabled by mutableStateOf(prefs.getBoolean("enabled", false)); private set
     var homeButtonVisible by mutableStateOf(prefs.getBoolean("show_home_button", true)); private set
@@ -122,6 +124,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         }
     }
     init {
+        chat.photos.onInvalidate = { id -> photoJob?.cancel(); photoJob = null; photoClient.cancel(id) }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         chat.onNewsSelected = { newsRepository.prefetchIfStale() } // refresh while the user types
     }
@@ -277,6 +280,7 @@ class AssistantController(private val context: Context, private val scope: Corou
         if (handleAttachmentSubmit(chat, busy, ::clearChat) {
             submitAttachment(summary = isPdfSummaryRequest(chat, chat.draft))
         }) return
+        if (handlePhotoSubmit(chat, busy, ::searchPhotos)) return
         if (chat.draft.isBlank() && chat.memoryChip != MemoryChip.RECALL) return
         // "/india-news [x]" etc.: pin that region and render its cards immediately (bare = latest headlines). The rest
         // remains the regional News query, never a slash command, source reference, or model prompt.
@@ -305,6 +309,21 @@ class AssistantController(private val context: Context, private val scope: Corou
     }
 
     // Unlike Back, /clear keeps the composer mounted and skips close-only memory suggestions.
+    private fun searchPhotos(query: String) {
+        suggestions.onSubmit()
+        val id = chat.photos.begin()
+        status = ""
+        photoJob = scope.launch {
+            try { chat.photos.complete(id, photoClient.search(id, query)) }
+            catch (_: TimeoutCancellationException) {
+                photoClient.cancel(id)
+                chat.photos.complete(id, PhotoReply("failure"))
+            }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { chat.photos.complete(id, PhotoReply("failure")) }
+        }
+    }
+
     private fun clearChat() {
         if (!downloading) { cancel(); status = "" }
         preparedPdfAnswers.invalidate()
@@ -970,6 +989,7 @@ class AssistantController(private val context: Context, private val scope: Corou
     }
     private fun releaseWakeLock() { if (wakeLock.isHeld) wakeLock.release() }
     fun cancel() {
+        chat.photos.invalidate()
         if (!commands.cancel()) return
         releaseWakeLock()
         val turn = activeTurn

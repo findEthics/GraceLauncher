@@ -5,9 +5,15 @@ package com.galaxyrio.gracelauncher.ui.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,7 +78,6 @@ internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
     val configuration = LocalConfiguration.current
     val scene = remember(configuration) { RingScene.read(context) }
     val cal = prefs.calibration
-    val resolved = scene?.resolved(cal)
     val blocked = prefs.enabled && !(notificationAccess && accessibilityAccess)
     Box(Modifier.fillMaxSize()) {
         SettingsScaffold(stringResource(R.string.ring_title), "settings_ring", onBack) { padding ->
@@ -123,20 +128,11 @@ internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
                         }
                     }
                 }
-                item { SettingsHeading(stringResource(R.string.ring_calibration_heading)) }
-                if (scene != null && resolved != null) {
-                    val w = scene.frame.naturalWidth.roundToInt(); val h = scene.frame.naturalHeight.roundToInt()
-                    item { RingNumberRow(stringResource(R.string.ring_offset_x), resolved.offsetX, -w..w, "ring_x") { prefs.calibrate(cal.copy(offsetX = it)) } }
-                    item { RingNumberRow(stringResource(R.string.ring_offset_y), resolved.offsetY, -h..h, "ring_y") { prefs.calibrate(cal.copy(offsetY = it)) } }
-                    item {
-                        RingNumberRow(stringResource(R.string.ring_size), resolved.size, RingGeometry.MIN_SIZE..RingGeometry.MAX_SIZE, "ring_diameter") {
-                            prefs.calibrate(cal.copy(size = it))
-                        }
-                    }
+                if (scene != null) {
                     item {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedButton(onClick = { preview = !preview }, modifier = Modifier.testTag("ring_preview")) {
-                                Text(stringResource(if (preview) R.string.ring_preview_stop else R.string.ring_preview))
+                            if (!preview) OutlinedButton(onClick = { preview = true }, modifier = Modifier.testTag("ring_preview")) {
+                                Text(stringResource(R.string.ring_preview))
                             }
                             TextButton(onClick = { prefs.resetCalibration() }, modifier = Modifier.testTag("ring_reset")) { Text(stringResource(R.string.ring_reset)) }
                         }
@@ -145,7 +141,8 @@ internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
             }
         }
         // Local, static preview on black at the real position; it is part of this page only (no window/global overlay).
-        if (preview && scene != null) RingPreview(scene, cal, prefs.colorMode)
+        if (preview && scene != null) RingPreview(scene, cal, prefs.colorMode,
+            onCalibration = { prefs.calibrate(it) }, onStop = { preview = false })
     }
     // Declared last so it outranks the parent navigation: Back closes only the preview, then behaves normally.
     BackHandler(enabled = preview) { preview = false }
@@ -153,7 +150,13 @@ internal fun RingSettings(actions: LauncherActions, onBack: () -> Unit) {
 
 /** Static preview: black, then the row of current eligible symbols (labeled sample symbols when there are none) in the shared geometry. */
 @Composable
-private fun RingPreview(scene: RingScene, cal: RingCalibration, colorMode: RingColorMode) {
+private fun RingPreview(
+    scene: RingScene,
+    cal: RingCalibration,
+    colorMode: RingColorMode,
+    onCalibration: (RingCalibration) -> Unit,
+    onStop: () -> Unit,
+) {
     val context = LocalContext.current
     val items by ringNotifications.items.collectAsState()
     val iconCache = remember(context) { RingIconCache(context) }
@@ -169,7 +172,9 @@ private fun RingPreview(scene: RingScene, cal: RingCalibration, colorMode: RingC
         sampleSymbols(context, (sizeDp * scene.density).roundToInt(), colorMode, accent).take(fit)
     } else real
     val row = scene.row(cal, shown.size)
-    Box(Modifier.fillMaxSize().background(Color.Black).testTag("ring_preview_canvas")) {
+    val resolved = scene.resolved(cal)
+    val w = scene.frame.naturalWidth.roundToInt(); val h = scene.frame.naturalHeight.roundToInt()
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).testTag("ring_preview_canvas")) {
         Canvas(Modifier.fillMaxSize()) {
             val d = density
             shown.forEachIndexed { i, image ->
@@ -177,8 +182,35 @@ private fun RingPreview(scene: RingScene, cal: RingCalibration, colorMode: RingC
                 drawImage(image, dstOffset = IntOffset(left.roundToInt(), (row.top * d).roundToInt()), dstSize = IntSize(size.roundToInt(), size.roundToInt()))
             }
         }
-        if (real.isEmpty()) Text(stringResource(R.string.ring_preview_sample), Modifier.align(Alignment.Center).padding(24.dp), color = Color.White,
-            style = MaterialTheme.typography.bodyMedium)
+        Surface(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .heightIn(max = maxHeight * 0.58f).navigationBarsPadding().imePadding(),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.ring_calibration_heading), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = onStop, modifier = Modifier.testTag("ring_preview")) {
+                        Text(stringResource(R.string.ring_preview_stop))
+                    }
+                }
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp).testTag("ring_preview_controls")) {
+                    if (real.isEmpty()) Text(stringResource(R.string.ring_preview_sample), Modifier.padding(bottom = 8.dp),
+                        style = MaterialTheme.typography.bodySmall)
+                    RingNumberRow(stringResource(R.string.ring_offset_x), resolved.offsetX, -w..w, "ring_x") {
+                        onCalibration(cal.copy(offsetX = it))
+                    }
+                    RingNumberRow(stringResource(R.string.ring_offset_y), resolved.offsetY, -h..h, "ring_y") {
+                        onCalibration(cal.copy(offsetY = it))
+                    }
+                    RingNumberRow(stringResource(R.string.ring_size), resolved.size, RingGeometry.MIN_SIZE..RingGeometry.MAX_SIZE, "ring_diameter") {
+                        onCalibration(cal.copy(size = it))
+                    }
+                }
+            }
+        }
     }
 }
 

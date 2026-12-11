@@ -3,6 +3,7 @@ package com.galaxyrio.gracelauncher
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -36,6 +37,9 @@ class RingSettingsTest {
         return compose.onNodeWithTag(tag)
     }
 
+    private fun previewScrolled(tag: String, useUnmergedTree: Boolean = false): SemanticsNodeInteraction =
+        compose.onNodeWithTag(tag, useUnmergedTree = useUnmergedTree).performScrollTo()
+
     private lateinit var dispatcher: OnBackPressedDispatcher
 
     private fun back() { compose.runOnUiThread { dispatcher.onBackPressed() }; compose.waitForIdle() }
@@ -64,11 +68,13 @@ class RingSettingsTest {
         openPage()
         compose.onNodeWithTag("ring_enable").performClick()
         scrolled("ring_mode_steady").performClick()
-        scrolled("ring_diameter_value").performTextReplacement("60")
+        scrolled("ring_preview").performClick()
+        previewScrolled("ring_diameter_value").performTextReplacement("60")
         compose.runOnIdle { assertEquals(60, prefsFile.getInt("diameter", -1)) }
         compose.onNodeWithTag("ring_thickness").assertDoesNotExist()
-        scrolled("ring_diameter_value").performTextReplacement("5000") // out of range: ignored
+        previewScrolled("ring_diameter_value").performTextReplacement("5000") // out of range: ignored
         compose.runOnIdle { assertEquals(60, prefsFile.getInt("diameter", -1)) }
+        compose.onNodeWithTag("ring_preview").performClick()
         scrolled("ring_reset").performClick()
         compose.runOnIdle {
             assertFalse(prefsFile.contains("diameter"))
@@ -87,9 +93,38 @@ class RingSettingsTest {
         compose.onNodeWithTag("ring_preview_canvas").assertDoesNotExist()
     }
 
+    @Test fun positionAndSizePreviewContainsAdjustableSliders() {
+        openPage()
+        val positionButton = scrolled("ring_preview")
+        assertEquals("Position and Size", context.getString(R.string.ring_preview))
+        listOf("ring_x", "ring_y", "ring_diameter").forEach { tag ->
+            compose.onNodeWithTag(tag, useUnmergedTree = true).assertDoesNotExist()
+        }
+        positionButton.assertTextEquals(context.getString(R.string.ring_preview)).performClick()
+
+        compose.onNodeWithTag("ring_preview_canvas").assertIsDisplayed()
+        compose.onNodeWithTag("ring_preview_controls").assertIsDisplayed()
+        listOf("ring_x", "ring_y", "ring_diameter").forEach { tag ->
+            previewScrolled(tag, useUnmergedTree = true).assertIsDisplayed()
+        }
+        previewScrolled("ring_x", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(42f) }
+        previewScrolled("ring_y", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(-24f) }
+        previewScrolled("ring_diameter", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(60f) }
+        compose.runOnIdle {
+            assertEquals(42, prefsFile.getInt("x", -1))
+            assertEquals(-24, prefsFile.getInt("y", -1))
+            assertEquals(60, prefsFile.getInt("diameter", -1))
+        }
+    }
+
     @Test fun backClosesOnlyThePreviewThenLeavesThePage() {
         openPage()
-        scrolled("ring_diameter_value").performTextReplacement("60")
+        scrolled("ring_preview").performClick()
+        previewScrolled("ring_diameter_value").performTextReplacement("60")
+        compose.onNodeWithTag("ring_preview").performClick()
         scrolled("ring_preview").performClick()
         compose.onNodeWithTag("ring_preview_canvas").assertExists()
         back()
@@ -107,7 +142,9 @@ class RingSettingsTest {
         compose.runOnIdle { assertFalse(prefsFile.contains("color_mode")) }
         scrolled("ring_color_color").performClick().assertIsSelected()
         compose.runOnIdle { assertEquals("Color", prefsFile.getString("color_mode", null)) }
-        scrolled("ring_diameter_value").performTextReplacement("60")
+        scrolled("ring_preview").performClick()
+        previewScrolled("ring_diameter_value").performTextReplacement("60")
+        compose.onNodeWithTag("ring_preview").performClick()
         scrolled("ring_reset").performClick()
         compose.runOnIdle { assertFalse(prefsFile.contains("diameter")); assertEquals("Color", prefsFile.getString("color_mode", null)) }
         scrolled("ring_color_white").performClick().assertIsSelected()

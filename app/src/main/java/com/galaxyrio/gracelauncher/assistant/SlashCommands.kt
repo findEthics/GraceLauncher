@@ -4,7 +4,7 @@ import java.util.Locale
 
 /** Rows of the chat `/` popup, in display order. Aliases match but never get their own row. */
 internal enum class SlashCommand(val token: String, val aliases: List<String>) {
-    WEB("web", emptyList()), NEWS("news", emptyList()),
+    WEB("web", emptyList()), PHOTOS("photos", emptyList()), NEWS("news", emptyList()),
     WORLD_NEWS("world-news", emptyList()), USA_NEWS("usa-news", emptyList()), EU_NEWS("eu-news", emptyList()), INDIA_NEWS("india-news", emptyList()),
     WIKIPEDIA("wikipedia", listOf("wiki")), HEALTH("health", emptyList()),
     NOTES("notes-read", emptyList()), TODO("todo", emptyList()), NOTE("note", emptyList()),
@@ -32,6 +32,7 @@ internal fun parseSourcePrefix(input: String, healthAvailable: Boolean, notesAva
     val m = SOURCE_PREFIX.matchEntire(input.trimStart()) ?: return null
     val source = when (m.groupValues[1].lowercase(Locale.ROOT)) {
         "web" -> ChatSource.WEB
+        "photos" -> ChatSource.PHOTOS
         "news" -> ChatSource.NEWS
         "wikipedia", "wiki" -> ChatSource.WIKIPEDIA
         "health" -> if (healthAvailable) ChatSource.HEALTH else return null

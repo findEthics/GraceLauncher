@@ -602,12 +602,12 @@
     <string name="ring_color_heading">Icon color</string>
     <string name="ring_color_color">Color</string>
     <string name="ring_color_white">White</string>
-    <string name="ring_calibration_heading">Position and size</string>
+    <string name="ring_calibration_heading">Position and Size</string>
     <string name="ring_offset_x">Horizontal offset</string>
     <string name="ring_offset_y">Vertical offset</string>
     <string name="ring_size">Icon size</string>
     <string name="ring_dp">dp</string>
-    <string name="ring_preview">Preview</string>
+    <string name="ring_preview">Position and Size</string>
     <string name="ring_preview_stop">Stop preview</string>
     <string name="ring_preview_sample">Sample notification symbols (placeholders, not your notifications). Your real notification icons appear in this row on the always-on display.</string>
     <string name="ring_reset">Reset calibration</string>
@@ -901,4 +901,20 @@
     <string name="news_reset_title">Reset News category?</string>
     <string name="news_reset_confirm">This restores the default regions, topics and feeds and removes the feeds you added.</string>
     <string name="news_reset_action">Reset</string>
+    <!-- Private, RAM-only Lumen photo search -->
+    <string name="assistant_photos">Photos</string>
+    <string name="photos_remove">Remove Photos</string>
+    <string name="slash_photos">Search photos privately with Lumen</string>
+    <string name="photos_ready">Type a photo search. Searches stay in Lumen.</string>
+    <string name="photos_searching">Searching Lumen…</string>
+    <string name="photos_matches">Lumen matches — tap a photo to open</string>
+    <string name="photos_empty">No matching photos in Lumen.</string>
+    <string name="photos_absent">Lumen is not installed.</string>
+    <string name="photos_denied">Lumen photo search is not authorized.</string>
+    <string name="photos_not_ready">Set up photo access, the search model and indexing in Lumen first.</string>
+    <string name="photos_busy">Lumen is busy. Search again when ready.</string>
+    <string name="photos_invalid">Use a photo search of 1–200 characters.</string>
+    <string name="photos_failed">Lumen photo search is unavailable. Nothing was sent to a model or Web.</string>
+    <string name="photos_open_failed">Could not open this photo. Search again; the result may have expired.</string>
+    <string name="photos_open">Open photo %1$d in Lumen</string>
 </resources>

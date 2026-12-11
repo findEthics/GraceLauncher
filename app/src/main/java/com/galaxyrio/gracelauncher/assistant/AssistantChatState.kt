@@ -7,7 +7,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 
 /** The `NEWS_*` regional variants pin a News turn to one region's enabled feeds (RAM only, like every source). */
-enum class ChatSource { WEB, WIKIPEDIA, NONE, HEALTH, NOTES, NEWS, NEWS_WORLD, NEWS_USA, NEWS_EU, NEWS_INDIA }
+enum class ChatSource { WEB, WIKIPEDIA, NONE, HEALTH, NOTES, NEWS, NEWS_WORLD, NEWS_USA, NEWS_EU, NEWS_INDIA, PHOTOS }
 
 /** Any News-family source (plain or regional). */
 internal val ChatSource.isNews get() = this == ChatSource.NEWS || newsRegion != null
@@ -59,6 +59,7 @@ internal data class SharedTurn(val prompt: String, val quote: String, val typed:
 
 /** RAM only: never use a saved-state registry, preferences, or a database for this state. */
 class AssistantChatState {
+    internal val photos = PhotoSession()
     var visible by mutableStateOf(false); private set
     internal var input by mutableStateOf(TextFieldValue())
     var draft: String
@@ -92,6 +93,9 @@ class AssistantChatState {
         set(value) {
             if (attachmentLocalOnly && value != ChatSource.NONE) return
             val changed = value != selectedSource
+            if (changed && (value == ChatSource.PHOTOS || selectedSource == ChatSource.PHOTOS)) {
+                photos.invalidate(); draft = ""; memoryChip = null; sharedBlock = null
+            }
             selectedSource = value
             if (changed && value.isNews) onNewsSelected?.invoke()
         }

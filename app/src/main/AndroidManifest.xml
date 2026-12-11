@@ -32,6 +32,7 @@
         tools:ignore="QueryAllPackagesPermission" />
 
     <queries>
+        <package android:name="app.lumen" />
         <package android:name="com.example.notes" />
         <provider android:authorities="com.example.notes.capture" />
         <package android:name="org.breezyweather" />
