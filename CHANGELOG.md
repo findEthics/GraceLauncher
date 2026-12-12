@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+- Version-only release; no functional changes from Grace 1.3.0.
+- Partial-index photo search and original-photo detail viewing require Lumen 1.4.1; these behaviors are not fixes in Grace 1.3.1.
+
 ## 1.3.0
 
 - Added the optional `/photos` source for local photo searches through Lumen, with removable source selection and thumbnails that open in Lumen.

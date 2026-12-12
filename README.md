@@ -34,6 +34,7 @@
 - **Keep your day in view** — read notifications on the home screen and check an integrated calendar agenda with weather forecasts.
 - **Control your music** — manage active media playback directly from the home screen.
 - **Ask about attachments** — attach or share PDF, DOCX, image, plain text, or Markdown files to Ask Grace. Scanned English PDFs use on-device OCR; for a ready PDF attached directly, blank Send summarizes and typed prompts ask questions. Encrypted PDFs are unsupported, and large documents may need a narrower page range.
+- **Search local photos** — use the optional `/photos` source with Lumen; partial-index search and original-photo detail viewing require Lumen 1.4.1.
 - **Stay private** — no advertising or tracking.
 
 Built with Kotlin, Jetpack Compose, and Material You. The list-based layout takes inspiration from [Niagara Launcher](https://niagaralauncher.app/).
