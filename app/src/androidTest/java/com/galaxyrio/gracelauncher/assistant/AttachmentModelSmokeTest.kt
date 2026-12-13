@@ -62,6 +62,8 @@ class AttachmentModelSmokeTest {
                     productionInput.prepare().also { preparation.set(it.pdf) }
                 },
                 release = productionInput.release,
+                pdfRange = productionInput.pdfRange,
+                isPdf = productionInput.isPdf,
             )
 
             var stagedAccepted = false
@@ -99,7 +101,7 @@ class AttachmentModelSmokeTest {
             assertEquals(listOf(1), coverage.used)
             assertEquals(emptyList<Int>(), coverage.failed)
             assertEquals(PdfPageRange(1, 1), coverage.selected)
-            assertTrue("App-rendered reply must report page 1 coverage", reply.contains("Pages used: 1 of 1."))
+            assertTrue("App-rendered reply must report page 1 coverage", reply.contains("Pages supplied: 1 of 1."))
         } finally {
             try {
                 instrumentation.runOnMainSync { controller.close() }
