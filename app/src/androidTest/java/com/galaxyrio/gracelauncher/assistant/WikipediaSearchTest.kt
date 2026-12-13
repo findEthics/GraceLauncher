@@ -151,7 +151,7 @@ class WikipediaSearchTest {
                 chat.update(turn, response, complete = true, inContext = true, wikipediaSummaryGenerated = generated)
                 val published = chat.turns.single()
                 assertEquals(accepted, published.showWikipediaSummaryAttribution)
-                val replay = AssistantController.historyResponse(published)
+                val replay = historyResponse(published)
                 assertTrue(replay.contains("Wikipedia contributors"))
                 assertTrue(replay.contains("CC BY-SA 4.0"))
                 assertEquals(accepted, replay.contains("generated/adapted"))

@@ -25,11 +25,11 @@ class WikipediaRetrievalFixtureTest {
     /** Mirrors the real controller: same allowance formula, per-call framing, discovery cap 1100. */
     private fun run(case: String, question: String, topic: String, focus: String, vararg sections: String): List<String> = runBlocking {
         val turn = WikipediaTurn(reader(case))
-        val budget = AssistantController.wikipediaContextTokens(question, emptyList(), AssistantController.MAX_WEB_CONTEXT_TOKENS)
+        val budget = wikipediaContextTokens(question, emptyList(), MAX_WEB_CONTEXT_TOKENS)
         var spent = 0
         val out = mutableListOf<String>()
         for (call in listOfNotNull(query(topic, focus), sections.takeIf { it.isNotEmpty() }?.let { read(focus, *it) })) {
-            spent += AssistantController.wikipediaCallTokens(call)
+            spent += wikipediaCallTokens(call)
             val allowance = budget - spent
             val result = turn.execute(call, if (call.name == "query_wikipedia") minOf(1100, allowance) else allowance)
             spent += estimateTokens(result.toString())
@@ -45,9 +45,9 @@ class WikipediaRetrievalFixtureTest {
             assertTrue("missing $needle in:\n$evidence", evidence.contains(needle))
         }
         assertTrue(evidence.contains("‡") || evidence.contains("**Michael B. Jordan"))
-        val allowance = AssistantController.wikipediaContextTokens(q, emptyList(), 2860) -
-            AssistantController.wikipediaCallTokens(query("98th Academy Awards", "x")) - 1100 -
-            AssistantController.wikipediaCallTokens(read("x", "2"))
+        val allowance = wikipediaContextTokens(q, emptyList(), 2860) -
+            wikipediaCallTokens(query("98th Academy Awards", "x")) - 1100 -
+            wikipediaCallTokens(read("x", "2"))
         // Limits are unchanged numbers now measured in estimated tokens (~3 ASCII bytes each); before: ~690 bytes.
         assertTrue("allowance $allowance tokens", allowance * 3 >= 2 * 690)
     }

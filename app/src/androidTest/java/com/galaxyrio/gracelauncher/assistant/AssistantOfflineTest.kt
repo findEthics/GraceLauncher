@@ -44,7 +44,7 @@ class AssistantOfflineTest {
                     catch (e: Exception) { throw AssertionError("Inference case $expected failed before dispatch", e) }
                 assertEquals(expected, action.name)
                 MobileActionExecutor.validateRequest(action, request)
-                assertTrue(controller.lastTokenCount in 1 until AssistantController.CONTEXT_TOKENS - 256)
+                assertTrue(controller.lastTokenCount in 1 until CONTEXT_TOKENS - 256)
             }
             if (filter == null) for (request in listOf("Turn on airplane mode", "Call John Smith and turn on the flashlight", "Set a timer")) {
                 var rejected = false
@@ -153,7 +153,7 @@ class AssistantOfflineTest {
             response = ""
             controller.inferChat("What code word did I give you? Reply with the word only.", history, onResponse = { response = it })
             assertTrue("Current-session context must be available", response.contains("ORCHID", ignoreCase = true))
-            assertTrue(controller.lastTokenCount in 1 until AssistantController.CONTEXT_TOKENS)
+            assertTrue(controller.lastTokenCount in 1 until CONTEXT_TOKENS)
             response = ""
             controller.inferChat("How do timers work? Answer in one short sentence.", onResponse = { response = it })
             assertTrue("Discussing actions must remain ordinary chat", response.isNotBlank())

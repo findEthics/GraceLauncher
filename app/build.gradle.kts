@@ -166,6 +166,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303") // JVM unit tests only: android.jar stubs org.json (returnDefaultValues), real parser needed for Wikipedia fixtures
+    testImplementation("com.google.ai.edge.litertlm:litertlm-jvm:0.18.0") // host-side opt-in model runs; replaces litertlm-android on the unit-test classpath
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
@@ -183,5 +184,16 @@ aboutLibraries {
     }
     export {
         excludeFields.add("License.content")
+    }
+}
+
+// Unit tests run on the host JVM: swap the Android LiteRT-LM AAR for the JVM artifact (same API) at runtime.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "com.google.ai.edge.litertlm", module = "litertlm-android")
+}
+tasks.withType<Test>().configureEach {
+    // Opt-in real-model runs; when a property is absent the opt-in classes Assume-skip.
+    listOf("hostModelPath", "hostBackend", "harnessEval").forEach { k ->
+        providers.gradleProperty(k).orNull?.let { systemProperty(k, it) }
     }
 }

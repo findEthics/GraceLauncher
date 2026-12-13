@@ -5,6 +5,8 @@ import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import com.galaxyrio.gracelauncher.assistant.AssistantController
 import com.galaxyrio.gracelauncher.assistant.AssistantModel
+import com.galaxyrio.gracelauncher.assistant.CHAT_INSTRUCTIONS
+import com.galaxyrio.gracelauncher.assistant.historyContextTokens
 import com.galaxyrio.gracelauncher.assistant.estimateTokens
 import java.io.File
 import java.time.Instant
@@ -98,7 +100,7 @@ class MemoryQualityTest {
         try {
             runBlocking {
                 // Warm-up so engine load is not counted against the app's 8 s subject timeout.
-                controller.inferChat("Say OK.", emptyList(), { }, AssistantController.CHAT_INSTRUCTIONS)
+                controller.inferChat("Say OK.", emptyList(), { }, CHAT_INSTRUCTIONS)
 
                 // (1) /remember: the app's own parseRemember path (MemoryTurns.start), tool-free greedy subject call.
                 for (c in rememberCases) {
@@ -156,10 +158,10 @@ class MemoryQualityTest {
                     val row = JSONObject().put("id", c.id).put("lang", c.lang).put("question", c.question).put("grounded", c.grounded)
                     val t0 = SystemClock.elapsedRealtime()
                     try {
-                        val historyBudget = AssistantController.historyContextTokens(estimateTokens(c.question), false)
+                        val historyBudget = historyContextTokens(estimateTokens(c.question), false)
                         val block = turns.block(c.question, minOf(MEMORY_BLOCK_MAX_TOKENS, historyBudget / 2))
                         var reply = ""
-                        controller.inferChat(c.question, emptyList(), { reply = it }, systemWithMemory(AssistantController.CHAT_INSTRUCTIONS, block))
+                        controller.inferChat(c.question, emptyList(), { reply = it }, systemWithMemory(CHAT_INSTRUCTIONS, block))
                         row.put("blockEmpty", block.isEmpty()).put("blockTokens", estimateTokens(block)).put("reply", reply)
                         if (c.grounded) {
                             val folded = foldText(reply)

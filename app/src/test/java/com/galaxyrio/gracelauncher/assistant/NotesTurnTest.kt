@@ -49,7 +49,7 @@ class NotesTurnTest {
         assertEquals(listOf("list_notes", "search_notes"), reads)
         assertEquals(listOf("Trip plan"), data.titles)
         val turn = ChatTurn(1, "notes", false, "Trip", source = ChatSource.NOTES, notesData = data)
-        assertTrue(AssistantController.historyResponse(turn, 120).contains("Trip plan"))
+        assertTrue(historyResponse(turn, 120).contains("Trip plan"))
     }
     @Test fun invalidReadSetsExistingWarningWithoutExecuting() = runBlocking {
         var passes = 0; var warning = ""

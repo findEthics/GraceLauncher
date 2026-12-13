@@ -248,7 +248,8 @@ class ModelMatrixTest {
         row.put("prompt", prompt)
         val before = compose.runOnIdle { assistant.chat.turns.lastOrNull()?.id ?: 0 }
         compose.onNodeWithTag("assistant_chat_input").performTextReplacement(prompt)
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+        // IME Send runs the same submit path as hardware Enter; the raw key was dropped intermittently on 5590.
+        compose.onNodeWithTag("assistant_chat_input").performImeAction()
         stage = "Reply completion (10 minute limit)"
         compose.waitUntil(10 * 60_000L) {
             assistant.chat.turns.lastOrNull()?.let { it.id > before && it.complete && !assistant.busy } == true

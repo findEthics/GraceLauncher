@@ -179,14 +179,20 @@ class AssistantChatState {
         }
     }
 
+    /** Marks [ids] as rolled out of the model context (the engine decided which); the Home notice then shows. */
+    internal fun dropFromContext(ids: Set<Long>) {
+        turns = turns.map { if (it.id in ids) it.copy(inContext = false) else it }
+        contextDropped = true
+    }
+
     internal fun context(tokenBudget: Int): List<ChatTurn> {
         val eligible = turns.filter { it.complete && it.inContext }.toMutableList()
         // Cautious token estimate (estimateTokens) plus template allowance; the SDK has no public text tokenizer.
-        var tokens = AssistantController.usedHistoryTokens(eligible)
+        var tokens = usedHistoryTokens(eligible)
         val removed = mutableSetOf<Long>()
         while (tokens > tokenBudget && eligible.isNotEmpty()) {
             val old = eligible.removeAt(0)
-            tokens = AssistantController.usedHistoryTokens(eligible)
+            tokens = usedHistoryTokens(eligible)
             removed += old.id
         }
         if (removed.isNotEmpty()) {

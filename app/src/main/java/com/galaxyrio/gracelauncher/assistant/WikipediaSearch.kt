@@ -114,44 +114,6 @@ internal object WikipediaSearch {
             else -> reject()
         }
     }
-
-    internal suspend fun fetch(url: String, maxDecodedBytes: Int): String = withContext(Dispatchers.IO) {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        coroutineScope {
-            val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
-                try { awaitCancellation() } finally { connection.disconnect() }
-            }
-            try {
-                connection.apply {
-                    requestMethod = "GET"; instanceFollowRedirects = false
-                    connectTimeout = 10_000; readTimeout = 10_000
-                    setRequestProperty("User-Agent", "GraceLauncher/${BuildConfig.VERSION_NAME} (Wikipedia grounded answers; https://github.com/Galaxy-rio/GraceLauncher/blob/master/README.md)")
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Accept-Encoding", "identity")
-                }
-                if (connection.responseCode != 200) throw WebSearchFailure(WebSearchFailure.Reason.NETWORK)
-                val input = when (connection.contentEncoding?.lowercase(Locale.ROOT)) {
-                    null, "identity" -> connection.inputStream
-                    "gzip" -> GZIPInputStream(connection.inputStream)
-                    else -> throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-                }
-                val bytes = input.use {
-                    val buffer = ByteArray(maxDecodedBytes + 1)
-                    var size = 0
-                    while (size < buffer.size) {
-                        currentCoroutineContext().ensureActive()
-                        val count = it.read(buffer, size, buffer.size - size)
-                        if (count < 0) break
-                        size += count
-                    }
-                    if (size > maxDecodedBytes) throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-                    buffer.copyOf(size)
-                }
-                Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-            } finally { cancellation.cancel(); connection.disconnect() }
-        }
-    }
 }
 
 internal data class WikipediaHeading(val id: String, val title: String, val anchor: String, val level: Int, val context: String)
@@ -272,7 +234,7 @@ internal class WikipediaTurn(private val reader: WikipediaReader = WikipediaRead
 
 /** Create once per turn. Both failed and successful calls consume this instance's budgets. */
 internal class WikipediaReader(
-    private val request: suspend (url: String, maxDecodedBytes: Int) -> String = WikipediaSearch::fetch,
+    private val request: suspend (url: String, maxDecodedBytes: Int) -> String = ::httpWikipediaTransport,
 ) {
     private var currentPage: WikipediaPage? = null
     private var busy = false

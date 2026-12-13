@@ -458,7 +458,7 @@ internal object WikipediaContent {
                 }.joinToString("\n"), parent)
             }
             val here = itemText.lineSequence().firstOrNull().orEmpty().replace(Regex("\\s+"), " ").trim()
-                .let { AssistantController.utf8Prefix(it, MAX_LABEL_UTF8_BYTES) }.ifBlank { parent }
+                .let { utf8Prefix(it, MAX_LABEL_UTF8_BYTES) }.ifBlank { parent }
             for (nested in nestedLists) if (!collectListItems(nested, budget, state, listDepth + 1, here, out)) complete = false
             if (state.stopped) return false
         }

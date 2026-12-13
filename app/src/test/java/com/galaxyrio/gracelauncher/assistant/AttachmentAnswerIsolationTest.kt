@@ -31,7 +31,7 @@ class AttachmentAnswerIsolationTest {
         val id = chat.begin("PRIVATE question", false)
         chat.update(id, "PRIVATE derived answer", complete = true, inContext = true)
         assertTrue(chat.turns.single().attachmentOrigin)
-        assertTrue(AssistantController.networkHistory(chat.turns).isEmpty())
+        assertTrue(networkHistory(chat.turns).isEmpty())
         chat.removeAttachment()
         chat.minimize(); chat.open()
         assertEquals(AttachmentSubmitRoute.LOCAL, attachmentSubmitRoute(chat, "/health later"))

@@ -29,6 +29,7 @@ internal class PassSpec(
 internal class WebTurnEnv(
     val selected: AssistantModel,
     val string: (Int) -> String,
+    val now: () -> ZonedDateTime = { ZonedDateTime.now() },
     val pass: suspend (PassSpec) -> Message,
 )
 
@@ -57,13 +58,13 @@ internal suspend fun runWebTurn(
     val sources = mutableListOf<WebSource>()
     var warning = ""
     var next = Message.user(text)
-    val now = ZonedDateTime.now()
-    val webInstructions = if (wiki) AssistantController.WIKIPEDIA_INSTRUCTIONS + "\nCurrent local date: ${now.toLocalDate()}." else AssistantController.webInstructions(now)
+    val now = env.now()
+    val webInstructions = if (wiki) WIKIPEDIA_INSTRUCTIONS + "\nCurrent local date: ${now.toLocalDate()}." else webInstructions(now)
     val memoryTokens = estimateTokens(memoryBlock)
-    val resultBudget = minOf(webBudget, AssistantController.MAX_WEB_CONTEXT_TOKENS,
-        AssistantController.CHAT_INPUT_TOKENS - estimateTokens(text) - AssistantController.usedHistoryTokens(history) - memoryTokens) / 2
+    val resultBudget = minOf(webBudget, MAX_WEB_CONTEXT_TOKENS,
+        CHAT_INPUT_TOKENS - estimateTokens(text) - usedHistoryTokens(history) - memoryTokens) / 2
     // CHAT_INPUT_TOKENS already reserves 512 tokens; reserve 512 more for the dual schema/instructions.
-    val wikiBudget = AssistantController.wikipediaContextTokens(text, history, webBudget)
+    val wikiBudget = wikipediaContextTokens(text, history, webBudget)
     var wikiSpent = 0
     fun textOf(m: Message) = stripThinking(m.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text })
     fun retrieval(step: Int, suffix: String) = modelRetrievalInstructions(env.selected, webInstructions, source, step == 0) + suffix
@@ -137,7 +138,7 @@ internal suspend fun runWebTurn(
             if (call == null) throw WebSearchFailure(WebSearchFailure.Reason.REQUEST)
             if (wiki) {
                 // Count complete arguments, model/tool framing and all earlier retrieval messages.
-                wikiSpent += AssistantController.wikipediaCallTokens(call)
+                wikiSpent += wikipediaCallTokens(call)
                 val allowance = wikiBudget - wikiSpent
                 toolResult = wikiTurn!!.execute(call, if (call.name == "query_wikipedia") minOf(1100, allowance) else allowance)
                 wikiSpent += estimateTokens(toolResult.toString())
@@ -157,7 +158,7 @@ internal suspend fun runWebTurn(
                     val candidates = TavilySearch.selectNewsSources(text, query, found)
                     val selection = TavilySearch.selectReplySources(sources, candidates)
                     if (selection.evidence.isEmpty()) throw WebSearchFailure(WebSearchFailure.Reason.RESULTS)
-                    val bounded = AssistantController.boundedWebToolResult(selection.evidence, selection.numbers, now, resultBudget, source)
+                    val bounded = boundedWebToolResult(selection.evidence, selection.numbers, now, resultBudget, source)
                     sources.clear(); sources += selection.displayed
                     toolResult = bounded.response
                 }

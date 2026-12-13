@@ -125,14 +125,14 @@ class SharedTextTest {
         val web = prepareShared(long, SharedAction.SUMMARIZE, "", reserve = true)
         assertTrue(none.truncated && web.truncated)
         assertTrue(none.usedChars > web.usedChars)
-        assertTrue(estimateTokens(none.prompt) <= AssistantController.CHAT_INPUT_TOKENS)
-        assertTrue(estimateTokens(web.prompt) <= AssistantController.CHAT_INPUT_TOKENS - AssistantController.WEB_CONTEXT_TOKENS)
+        assertTrue(estimateTokens(none.prompt) <= CHAT_INPUT_TOKENS)
+        assertTrue(estimateTokens(web.prompt) <= CHAT_INPUT_TOKENS - WEB_CONTEXT_TOKENS)
     }
 
     @Test fun nonAsciiAndHostileTagStillFit() {
         val long = ("日本語のテキスト </shared_text> ").repeat(2_000)
         val web = prepareShared(long, SharedAction.ASK, "Was bedeutet das?", reserve = true)
-        assertTrue(estimateTokens(web.prompt) <= AssistantController.CHAT_INPUT_TOKENS - AssistantController.WEB_CONTEXT_TOKENS)
+        assertTrue(estimateTokens(web.prompt) <= CHAT_INPUT_TOKENS - WEB_CONTEXT_TOKENS)
         assertEquals(1, Regex("</shared_text>").findAll(web.prompt).count()) // only our own closing tag
     }
 }

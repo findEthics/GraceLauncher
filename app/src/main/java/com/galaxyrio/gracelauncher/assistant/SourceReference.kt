@@ -85,7 +85,7 @@ internal object SourceFollowUp {
             val source = sources[index]
             // Wikipedia section text keeps its line structure (tables, lists); Web snippets are flattened.
             val text = if (source.provider == ChatSource.WIKIPEDIA) source.content.trim() else source.content.trim().replace(Regex("\\s+"), " ")
-            return "[${numbers[index]}] Headline: ${AssistantController.evidencePrefix(source.title, 96)}" +
+            return "[${numbers[index]}] Headline: ${evidencePrefix(source.title, 96)}" +
                 "${source.publishedDate?.let { " (published: $it)" } ?: ""}\nExcerpt: ${truncateToTokens(text, excerptTokens)}"
         }
         fun render(excerptTokens: Int) = sources.indices.joinToString("\n\n", prefix = "$EVIDENCE_HEADER\n") { block(it, excerptTokens) }

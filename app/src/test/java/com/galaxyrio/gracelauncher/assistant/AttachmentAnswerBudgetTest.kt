@@ -22,7 +22,7 @@ class AttachmentAnswerBudgetTest {
     @Test fun acceptedBoundaryDispatchesTheWholePageLabelledTranscript() {
         val prompt = attachmentPrompt(question, evidence)
         val systemTokens = estimateTokens(ATTACHMENT_ANSWER_SYSTEM)
-        val historyTokens = AssistantController.CONTEXT_TOKENS - estimateTokens(prompt) -
+        val historyTokens = CONTEXT_TOKENS - estimateTokens(prompt) -
             ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS - ATTACHMENT_CONTEXT_MARGIN_TOKENS - systemTokens - 1
         val conversationTokens = systemTokens + historyTokens
         assertTrue(historyTokens > estimateTokens("Earlier attachment question and answer"))
@@ -56,7 +56,7 @@ class AttachmentAnswerBudgetTest {
 
     @Test fun oneTokenBeyondTheAggregateLimitNeverReachesGeneration() {
         val prompt = attachmentPrompt(question, evidence)
-        val conversationTokens = AssistantController.CONTEXT_TOKENS - estimateTokens(prompt) -
+        val conversationTokens = CONTEXT_TOKENS - estimateTokens(prompt) -
             ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS - ATTACHMENT_CONTEXT_MARGIN_TOKENS
         var dispatches = 0
         var accepted = false
@@ -143,7 +143,7 @@ class AttachmentAnswerBudgetTest {
 
     @Test fun oversizedRequestNeverStreamsOrRetriesThroughGpuRecovery() = runBlocking {
         val prompt = attachmentPrompt(question, evidence)
-        val conversationTokens = AssistantController.CONTEXT_TOKENS - estimateTokens(prompt) -
+        val conversationTokens = CONTEXT_TOKENS - estimateTokens(prompt) -
             ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS - ATTACHMENT_CONTEXT_MARGIN_TOKENS
         var streams = 0
         var cpuRetries = 0
@@ -182,7 +182,7 @@ class AttachmentAnswerBudgetTest {
         val full = PreparedAttachmentAnswer(fullText, coverage = AttachmentAnswerCoverage(2, listOf(1, 2), emptyList(), PdfPageRange(1, 2)), pages = pages)
         val q = "What is the launch date?"
         val prompt = attachmentPrompt(q, full)
-        val conversationTokens = AssistantController.CONTEXT_TOKENS - estimateTokens(prompt) -
+        val conversationTokens = CONTEXT_TOKENS - estimateTokens(prompt) -
             ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS - ATTACHMENT_CONTEXT_MARGIN_TOKENS
         var supplied: String? = null
         var coverage: AttachmentAnswerCoverage? = null
@@ -209,7 +209,7 @@ class AttachmentAnswerBudgetTest {
             coverage = AttachmentAnswerCoverage(1, listOf(1), emptyList(), PdfPageRange(1, 1)), pages = pages)
         val question = "What is the launch date?"
         val fullPrompt = attachmentPrompt(question, full)
-        val overBudget = AssistantController.CONTEXT_TOKENS - estimateTokens(fullPrompt) -
+        val overBudget = CONTEXT_TOKENS - estimateTokens(fullPrompt) -
             ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS - ATTACHMENT_CONTEXT_MARGIN_TOKENS
         var dispatches = 0
 
@@ -222,7 +222,7 @@ class AttachmentAnswerBudgetTest {
         } catch (_: AttachmentEvidenceInsufficientException) { }
         assertEquals(0, dispatches)
 
-        val fitting = AssistantController.CONTEXT_TOKENS - estimateTokens(fullPrompt) -
+        val fitting = CONTEXT_TOKENS - estimateTokens(fullPrompt) -
             ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS - ATTACHMENT_CONTEXT_MARGIN_TOKENS - 1
         var supplied: String? = null
         dispatchAttachmentRequest({ fitting }, question, full, 0, allowPdfExcerpts = false,

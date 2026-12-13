@@ -42,7 +42,7 @@ class WikipediaTest {
     @Test fun evidenceAndReplayKeepProviderAttributionAndBudgets() {
         val source = WebSource("Ada Lovelace", "https://en.wikipedia.org/wiki/Ada_Lovelace", "Complete fact. ".repeat(400), provider = ChatSource.WIKIPEDIA)
         for (budget in listOf(900, 1430)) {
-            val result = AssistantController.webToolResult(listOf(source), listOf(1), ZonedDateTime.parse("2026-11-17T12:00:00Z"), budget, ChatSource.WIKIPEDIA)
+            val result = webToolResult(listOf(source), listOf(1), ZonedDateTime.parse("2026-11-17T12:00:00Z"), budget, ChatSource.WIKIPEDIA)
             assertTrue(estimateTokens(result.toString()) <= budget)
             assertTrue(result.toString().contains("Wikipedia article introductions"))
             assertFalse(result.toString().contains("Live web search"))
@@ -50,11 +50,11 @@ class WikipediaTest {
         }
         val turn = ChatTurn(1, "Who?", false, "Supported fact [1]", complete = true, inContext = true,
             source = ChatSource.WIKIPEDIA, sources = listOf(source), searchWarning = "warning", wikipediaSummaryGenerated = true)
-        val replay = AssistantController.historyResponse(turn)
+        val replay = historyResponse(turn)
         for (value in listOf("Wikipedia; past-turn evidence only", "retrieval warning", "Wikipedia contributors", "Ada Lovelace", "CC BY-SA 4.0", "generated/adapted")) assertTrue(replay.contains(value))
         assertFalse(replay.contains("offline reply"))
-        assertTrue(AssistantController.usedHistoryTokens(listOf(turn)) >= estimateTokens(replay))
-        assertTrue(AssistantController.WIKIPEDIA_INSTRUCTIONS.contains("History, earlier Web sources and model knowledge are not current evidence"))
+        assertTrue(usedHistoryTokens(listOf(turn)) >= estimateTokens(replay))
+        assertTrue(WIKIPEDIA_INSTRUCTIONS.contains("History, earlier Web sources and model knowledge are not current evidence"))
         assertTrue(turn.showWikipediaSummaryAttribution)
     }
 
@@ -68,19 +68,19 @@ class WikipediaTest {
         outcomes.forEachIndexed { index, response ->
             val turn = ChatTurn(index.toLong() + 1, "Who?", false, response, complete = true,
                 source = ChatSource.WIKIPEDIA, sources = listOf(source))
-            val replay = AssistantController.historyResponse(turn)
+            val replay = historyResponse(turn)
             assertFalse("$response must not claim adaptation", replay.contains("generated/adapted"))
             assertTrue("$response must keep contributor credit", replay.contains("Wikipedia contributors"))
             assertTrue("$response must keep license credit", replay.contains("CC BY-SA 4.0"))
         }
 
         val pending = ChatTurn(10, "Who?", false, "Partial", source = ChatSource.WIKIPEDIA, sources = listOf(source))
-        assertFalse(AssistantController.historyResponse(pending).contains("generated/adapted"))
+        assertFalse(historyResponse(pending).contains("generated/adapted"))
         val noSources = ChatTurn(11, "Who?", false, WikipediaSearch.INABILITY, complete = true, source = ChatSource.WIKIPEDIA)
-        val noSourceReplay = AssistantController.historyResponse(noSources)
+        val noSourceReplay = historyResponse(noSources)
         assertFalse(noSourceReplay.contains("Wikipedia contributors"))
         assertFalse(noSourceReplay.contains("CC BY-SA 4.0"))
         val toolFree = ChatTurn(12, "Hello", false, "Hi", complete = true)
-        assertEquals("Hi", AssistantController.historyResponse(toolFree))
+        assertEquals("Hi", historyResponse(toolFree))
     }
 }

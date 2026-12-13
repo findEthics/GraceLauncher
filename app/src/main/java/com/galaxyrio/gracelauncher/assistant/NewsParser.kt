@@ -31,8 +31,8 @@ internal object NewsParser {
             val date = text(e, "pubDate", "published", "updated", "dc:date")
             // A date more than 1 h ahead of the fetch is a feed error: use the fetch time so it cannot pin itself to the top.
             val published = parseDate(date)?.takeIf { it <= fetchedAtMs + MAX_FUTURE_MS } ?: fetchedAtMs
-            NewsItem(feed.id, feed.publisher, AssistantController.utf8Prefix(title, MAX_TITLE_BYTES), link,
-                AssistantController.utf8Prefix(description, MAX_DESCRIPTION_BYTES), published, fetchedAtMs)
+            NewsItem(feed.id, feed.publisher, utf8Prefix(title, MAX_TITLE_BYTES), link,
+                utf8Prefix(description, MAX_DESCRIPTION_BYTES), published, fetchedAtMs)
         }
     }.getOrDefault(emptyList())
 

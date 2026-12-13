@@ -30,7 +30,7 @@ class WebSearchTest {
                 }, inferStep = { _, next, allow ->
                     if (steps > 0) {
                         val result = (next.contents.contents.single() as Content.ToolResponse).response.toString()
-                        assertTrue(result.toByteArray(Charsets.UTF_8).size <= AssistantController.webContextTokens(request.toByteArray(Charsets.UTF_8).size) / 2)
+                        assertTrue(result.toByteArray(Charsets.UTF_8).size <= webContextTokens(request.toByteArray(Charsets.UTF_8).size) / 2)
                         assertEquals(!filtered, result.contains("Today in History"))
                         assertTrue(result.contains("[${if (steps == 1) 1 else if (filtered) 2 else 3}] Headline: ${if (steps == 1) "Current" else "Other"} report (published: 2026-11-04)\nExcerpt: "))
                         assertTrue(result.contains("[${if (steps == 1) if (filtered) 2 else 3 else if (filtered) 3 else 4}] Headline: ${if (steps == 1) "Other" else "Latest"} report"))
@@ -76,7 +76,7 @@ class WebSearchTest {
                 var searches = 0
                 var steps = 0
                 var toolBytes = 0
-                val reserve = AssistantController.webContextTokens(input.toByteArray(Charsets.UTF_8).size)
+                val reserve = webContextTokens(input.toByteArray(Charsets.UTF_8).size)
                 controller.inferWebChat(input, search = {
                     searches++
                     List(3) { WebSource("Source $searches $it " + "t".repeat(50), "https://example.org/$searches/$it", "é😀".repeat(200), "d".repeat(40)) }
@@ -410,7 +410,7 @@ class WebSearchTest {
             assertTrue("Model must search for explicitly requested current facts", calls in 1..2)
             assertEquals(1, shown.size)
             assertTrue("Model must use supplied evidence", answer.contains("ORCHID", true) || answer.contains("99"))
-            assertTrue(controller.lastTokenCount in 1 until AssistantController.CONTEXT_TOKENS)
+            assertTrue(controller.lastTokenCount in 1 until CONTEXT_TOKENS)
         } finally { controller.close() }
     }
 

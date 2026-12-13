@@ -204,7 +204,7 @@ internal suspend fun <T> dispatchAttachmentRequest(
     val conversationTokens = conversationTokenCount().toLong()
     fun fits(candidate: PreparedAttachmentAnswer) = conversationTokens +
         estimateTokens(attachmentPrompt(question, candidate)) + imageReserve +
-        ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS + ATTACHMENT_CONTEXT_MARGIN_TOKENS < AssistantController.CONTEXT_TOKENS
+        ATTACHMENT_ANSWER_MAX_OUTPUT_TOKENS + ATTACHMENT_CONTEXT_MARGIN_TOKENS < CONTEXT_TOKENS
 
     var supplied = evidence
     var contents = attachmentContents(question, supplied)

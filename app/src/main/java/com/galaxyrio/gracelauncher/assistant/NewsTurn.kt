@@ -27,8 +27,8 @@ internal object NewsEvidence {
         fun render(count: Int, excerptTokens: Int) = entries.take(count).mapIndexed { i, e ->
             val meta = listOfNotNull(e.publisher, e.publishedAtMs?.let { ago(nowMs - it) } ?: e.source.publishedDate?.let { "published $it" }).joinToString(", ")
             val excerpt = e.source.content.trim().replace(Regex("\\s+"), " ").ifBlank { "(no summary)" }
-            "[${i + 1}] Headline: ${AssistantController.evidencePrefix(e.source.title, 96)}${if (meta.isEmpty()) "" else " ($meta)"}\n" +
-                "Excerpt: ${AssistantController.evidencePrefix(truncateToTokens(excerpt, excerptTokens), 320)}"
+            "[${i + 1}] Headline: ${evidencePrefix(e.source.title, 96)}${if (meta.isEmpty()) "" else " ($meta)"}\n" +
+                "Excerpt: ${evidencePrefix(truncateToTokens(excerpt, excerptTokens), 320)}"
         }.joinToString("\n\n", prefix = "$header\n")
         for (count in entries.size downTo 1) {
             val overhead = estimateTokens(render(count, 0))
@@ -119,7 +119,7 @@ internal class NewsTurn(
     private fun fallbackQuery(question: String, query: NewsQuery): String {
         val q = question.trim()
         if (runCatching { TavilySearch.validateQuery(q) }.isSuccess) return q
-        return AssistantController.utf8Prefix(query.keywords.joinToString(" ").ifBlank { q.filterNot(Char::isISOControl) }, 256).trim()
+        return utf8Prefix(query.keywords.joinToString(" ").ifBlank { q.filterNot(Char::isISOControl) }, 256).trim()
     }
 
     companion object {

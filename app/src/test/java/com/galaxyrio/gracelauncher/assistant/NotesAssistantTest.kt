@@ -120,14 +120,14 @@ class NotesAssistantTest {
             notesData = NotesData(true, 1, evidence = "milk ".repeat(500)),
             notesProposals = listOf(NotesProposal(1, true, "call mom")))
         val latest = old.copy(id = 2)
-        assertEquals(48, AssistantController.historySourceTokens(listOf(old, latest), old))
-        val budget = AssistantController.historySourceTokens(listOf(old, latest), latest)
+        assertEquals(48, historySourceTokens(listOf(old, latest), old))
+        val budget = historySourceTokens(listOf(old, latest), latest)
         assertTrue(budget > 48 && budget <= 480)
-        val history = AssistantController.historyResponse(old, 120)
+        val history = historyResponse(old, 120)
         assertTrue(history.contains("Earlier Notes data — may be outdated"))
         assertTrue(history.contains("proposed, not added"))
         assertTrue(estimateTokens(history.removePrefix("milk\n")) <= 120)
         val added = old.copy(notesProposals = old.notesProposals.map { it.copy(state = NotesProposal.State.ADDED) })
-        assertTrue(AssistantController.historyResponse(added, 120).contains("added"))
+        assertTrue(historyResponse(added, 120).contains("added"))
     }
 }

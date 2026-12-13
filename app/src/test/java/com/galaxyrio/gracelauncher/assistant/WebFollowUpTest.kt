@@ -10,23 +10,23 @@ class WebFollowUpTest {
         chat.searchDetails(id, listOf(WebSource("Tokyo Population", "https://example.org/tokyo", "evidence")), "")
         chat.update(id, "Tokyo has a large metropolitan population. ".repeat(5), complete = true, inContext = true)
         val inputTokens = estimateTokens("tell me more about the first source")
-        val history = chat.context(AssistantController.historyContextTokens(inputTokens, true))
+        val history = chat.context(historyContextTokens(inputTokens, true))
         assertEquals(id, history.single().id)
         assertFalse(chat.contextDropped)
-        assertTrue(AssistantController.historyResponse(history.single()).contains("Sources: [1]Tokyo Population"))
-        assertTrue(AssistantController.historyResponse(history.single()).contains("(example.org)"))
-        val used = AssistantController.usedHistoryTokens(history)
-        val webBudget = minOf(AssistantController.MAX_WEB_CONTEXT_TOKENS, AssistantController.CHAT_INPUT_TOKENS - inputTokens - used)
-        assertTrue(webBudget >= AssistantController.WEB_CONTEXT_TOKENS)
-        assertTrue(inputTokens + used + webBudget <= AssistantController.CHAT_INPUT_TOKENS)
+        assertTrue(historyResponse(history.single()).contains("Sources: [1]Tokyo Population"))
+        assertTrue(historyResponse(history.single()).contains("(example.org)"))
+        val used = usedHistoryTokens(history)
+        val webBudget = minOf(MAX_WEB_CONTEXT_TOKENS, CHAT_INPUT_TOKENS - inputTokens - used)
+        assertTrue(webBudget >= WEB_CONTEXT_TOKENS)
+        assertTrue(inputTokens + used + webBudget <= CHAT_INPUT_TOKENS)
     }
 
     @Test fun historyBudgetAlwaysReservesWebMinimumAndKeepsOfflineBudget() {
-        for (inputTokens in 0..AssistantController.CHAT_INPUT_TOKENS - AssistantController.WEB_CONTEXT_TOKENS) {
-            val historyTokens = AssistantController.historyContextTokens(inputTokens, true)
+        for (inputTokens in 0..CHAT_INPUT_TOKENS - WEB_CONTEXT_TOKENS) {
+            val historyTokens = historyContextTokens(inputTokens, true)
             assertTrue(historyTokens in 0..900)
-            assertTrue(inputTokens + historyTokens + AssistantController.WEB_CONTEXT_TOKENS <= AssistantController.CHAT_INPUT_TOKENS)
-            assertEquals(AssistantController.CHAT_INPUT_TOKENS - inputTokens, AssistantController.historyContextTokens(inputTokens, false))
+            assertTrue(inputTokens + historyTokens + WEB_CONTEXT_TOKENS <= CHAT_INPUT_TOKENS)
+            assertEquals(CHAT_INPUT_TOKENS - inputTokens, historyContextTokens(inputTokens, false))
         }
     }
 
@@ -38,10 +38,10 @@ class WebFollowUpTest {
         chat.update(id, "A concise answer [1].", complete = true, inContext = true)
 
         val inputTokens = estimateTokens("tell me more about source [10]")
-        val history = chat.context(AssistantController.historyContextTokens(inputTokens, true))
+        val history = chat.context(historyContextTokens(inputTokens, true))
         val turn = history.single()
-        val sourceTokens = AssistantController.historySourceTokens(history, turn)
-        val replay = AssistantController.historyResponse(turn, sourceTokens)
+        val sourceTokens = historySourceTokens(history, turn)
+        val replay = historyResponse(turn, sourceTokens)
 
         assertEquals(480, sourceTokens)
         for (index in sources.indices) {

@@ -14,12 +14,12 @@ class NetworkHistoryTest {
         chat.update(first, "You live at 12 Elm Street", complete = true, inContext = true)
         val second = chat.begin("What is 2+2?", false)
         chat.update(second, "4", complete = true, inContext = true)
-        val history = AssistantController.networkHistory(chat.context(10_000))
+        val history = networkHistory(chat.context(10_000))
         assertEquals(listOf(second), history.map { it.id })
     }
 
     @Test fun notesTurnsStillExcluded() =
-        assertEquals(listOf(1L, 3L), AssistantController.networkHistory(listOf(turn(1), turn(2, ChatSource.NOTES), turn(3))).map { it.id })
+        assertEquals(listOf(1L, 3L), networkHistory(listOf(turn(1), turn(2, ChatSource.NOTES), turn(3))).map { it.id })
 
     @Test fun clearForgetsMarks() {
         val chat = AssistantChatState()

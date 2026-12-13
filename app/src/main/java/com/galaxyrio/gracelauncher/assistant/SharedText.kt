@@ -68,7 +68,7 @@ internal data class PreparedShared(val prompt: String, val quote: String, val us
 
 /** Fit [text] to the single-input ceiling of the current source ([reserve] = a source with evidence is selected). */
 internal fun prepareShared(text: String, action: SharedAction, question: String, reserve: Boolean): PreparedShared {
-    val ceiling = AssistantController.CHAT_INPUT_TOKENS - if (reserve) AssistantController.WEB_CONTEXT_TOKENS else 0
+    val ceiling = CHAT_INPUT_TOKENS - if (reserve) WEB_CONTEXT_TOKENS else 0
     val budget = ceiling - estimateTokens(sharedPrompt(action, question, "")) - SHARED_MARGIN_TOKENS
     val clean = text.replace(CLOSING_TAG) { ESCAPED_CLOSE } // escape first so the budget counts the final size
     val fit = fitShared(clean, budget)

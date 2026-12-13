@@ -131,14 +131,14 @@ class SourceFollowUpTest {
         assertEquals(ChatSource.WEB, shown.source)
         assertEquals(6, shown.number(0))
         assertEquals(1, shown.sources.size)
-        assertTrue(AssistantController.historyResponse(shown).contains("[6]Story 6"))
+        assertTrue(historyResponse(shown).contains("[6]Story 6"))
         val wiki = shown.copy(source = ChatSource.WIKIPEDIA, sources = listOf(shown.sources[0].copy(provider = ChatSource.WIKIPEDIA)))
-        assertTrue(AssistantController.historyResponse(wiki).contains("[6]Story 6"))
+        assertTrue(historyResponse(wiki).contains("[6]Story 6"))
         assertEquals(1, chat.turns.first().number(0))
     }
 
     @Test fun oldPromptLineAboutSearchingForNumberedSourcesIsGone() {
-        assertFalse(AssistantController.WEB_INSTRUCTIONS.contains("numbered source from the previous reply"))
-        assertFalse(AssistantController.WEB_INSTRUCTIONS.contains("search for that specific source title"))
+        assertFalse(WEB_INSTRUCTIONS.contains("numbered source from the previous reply"))
+        assertFalse(WEB_INSTRUCTIONS.contains("search for that specific source title"))
     }
 }

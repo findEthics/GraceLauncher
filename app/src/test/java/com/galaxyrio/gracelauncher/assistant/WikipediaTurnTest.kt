@@ -24,7 +24,7 @@ class WikipediaTurnTest {
             assertEquals(listOf(String::class.java, String::class.java, String::class.java), query.parameterTypes.toList())
             assertTrue(query.parameterAnnotations.all { row -> row.any { it is ToolParam } })
         }
-        assertTrue(AssistantController.WIKIPEDIA_INSTRUCTIONS.contains("first call query_wikipedia"))
+        assertTrue(WIKIPEDIA_INSTRUCTIONS.contains("first call query_wikipedia"))
     }
 
     @Test fun invalidArgumentsAndMissingCapabilityNeverReachHttp() = runBlocking {
@@ -47,7 +47,7 @@ class WikipediaTurnTest {
             try { turn.execute(call, budget); fail() } catch (_: IllegalArgumentException) { }
         }
         assertEquals(0, requests)
-        assertTrue(AssistantController.CHAT_INPUT_TOKENS - estimateTokens("界".repeat(1000)) - 512 < 0)
+        assertTrue(CHAT_INPUT_TOKENS - estimateTokens("界".repeat(1000)) - 512 < 0)
     }
 
     @Test fun validDualToolArgumentsAndFocusStayLocal() {
@@ -60,14 +60,14 @@ class WikipediaTurnTest {
     @Test fun realTurnBudgetChargesBothCallsAndPriorResultsWithoutHalvingBody() {
         val query = ToolCall("query_wikipedia", mapOf("topic" to "Wahl 2026", "lang" to "de", "focus" to "Ergebnisse"))
         val read = ToolCall("read_wikipedia_sections", mapOf("sections" to listOf("91"), "focus" to "Ergebnisse"))
-        val budget = AssistantController.wikipediaContextTokens("Ergebnisse?", emptyList(), 2860)
-        val afterDiscovery = budget - AssistantController.wikipediaCallTokens(query) - 1100 - AssistantController.wikipediaCallTokens(read)
+        val budget = wikipediaContextTokens("Ergebnisse?", emptyList(), 2860)
+        val afterDiscovery = budget - wikipediaCallTokens(query) - 1100 - wikipediaCallTokens(read)
         assertTrue(afterDiscovery > 700) // same number as before, now estimated tokens (~3x the ASCII bytes)
-        assertTrue(afterDiscovery + 1100 + AssistantController.wikipediaCallTokens(query) + AssistantController.wikipediaCallTokens(read) <= budget)
-        assertTrue(AssistantController.wikipediaContextTokens("界".repeat(1000), emptyList(), 2860) < 0)
+        assertTrue(afterDiscovery + 1100 + wikipediaCallTokens(query) + wikipediaCallTokens(read) <= budget)
+        assertTrue(wikipediaContextTokens("界".repeat(1000), emptyList(), 2860) < 0)
         val old = ChatTurn(1, "Wahl?", false, "Frühere Antwort", complete = true, inContext = true, source = ChatSource.WIKIPEDIA,
             sources = listOf(WebSource("Wahl — Ergebnisse", "https://de.wikipedia.org/wiki/Wahl#Ergebnisse", "Alt", provider = ChatSource.WIKIPEDIA)))
-        assertEquals(budget - AssistantController.usedHistoryTokens(listOf(old)), AssistantController.wikipediaContextTokens("Ergebnisse?", listOf(old), 2860))
-        assertTrue(AssistantController.historyResponse(old).contains("Ergebnisse"))
+        assertEquals(budget - usedHistoryTokens(listOf(old)), wikipediaContextTokens("Ergebnisse?", listOf(old), 2860))
+        assertTrue(historyResponse(old).contains("Ergebnisse"))
     }
 }
