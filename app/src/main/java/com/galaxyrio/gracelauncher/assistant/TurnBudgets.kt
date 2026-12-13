@@ -3,7 +3,7 @@ package com.galaxyrio.gracelauncher.assistant
 import com.google.ai.edge.litertlm.ToolCall
 
 // Mutable (harness-loop allowlist): turn budgets and context rolling. All budgets are estimated tokens.
-internal const val CONTEXT_TOKENS = 4096
+// CONTEXT_TOKENS (engine context size) is frozen in TurnModel.kt.
 internal const val CHAT_OUTPUT_TOKENS = 512
 internal const val CHAT_INPUT_TOKENS = CONTEXT_TOKENS - CHAT_OUTPUT_TOKENS - 512
 internal const val WEB_CONTEXT_TOKENS = 1800

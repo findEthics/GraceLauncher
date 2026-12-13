@@ -3,6 +3,9 @@ package com.galaxyrio.gracelauncher.assistant
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Message
 
+/** Engine context size in tokens. Frozen: the loop must not change it. */
+internal const val CONTEXT_TOKENS = 4096
+
 /** An open, tool-free attachment conversation: [tokenCount] includes the system text and replayed history. */
 internal interface AttachmentSession {
     fun tokenCount(): Int
