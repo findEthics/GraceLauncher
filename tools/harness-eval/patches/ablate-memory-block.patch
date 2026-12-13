@@ -1,0 +1,13 @@
+# Leave-one-out: never prefetch saved notes into the prompt (memory tasks must then abstain or guess).
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/memory/MemoryRecall.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/memory/MemoryRecall.kt
+index 691dfcd..3cb4de5 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/memory/MemoryRecall.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/memory/MemoryRecall.kt
+@@ -32,6 +32,7 @@ private fun line(e: MemoryEntry, zone: ZoneId): String {
+  * Active heads only. Over [MEMORY_BLOCK_MAX_TOKENS] → drop lines from the end of (3), then (2), then (1).
+  */
+ internal fun buildMemoryBlock(userMessage: String, entries: List<MemoryEntry>, nowMs: Long, zone: ZoneId, maxTokens: Int = MEMORY_BLOCK_MAX_TOKENS): String {
++    if (true) return ""
+     val heads = entries.filter { it.status == MemoryStatus.ACTIVE }
+     val prefs = heads.filter { it.type == MemoryType.PREFERENCE }.sortedByDescending { it.validFrom }.take(8)
+     val events = heads.filter { e -> e.type == MemoryType.EVENT && e.occurredAt != null && e.occurredAt in (nowMs - 2 * MS_DAY)..(nowMs + 14 * MS_DAY) }

@@ -1,0 +1,15 @@
+# Leave-one-out: pass raw Tavily excerpts through (no entity unescape, cookie/menu/image stripping).
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
+index 80311f3..1126ed7 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
+@@ -124,7 +124,8 @@ internal object TavilySearch {
+             throw WebSearchFailure(WebSearchFailure.Reason.REQUEST)
+     }
+ 
+-    internal fun cleanExcerpt(content: String): String = org.jsoup.parser.Parser.unescapeEntities(content, false) // snippets can carry literal &#10; / &amp;
++    internal fun cleanExcerpt(content: String): String = content.trim() // ablated
++    internal fun cleanExcerptOriginal(content: String): String = org.jsoup.parser.Parser.unescapeEntities(content, false) // snippets can carry literal &#10; / &amp;
+         .replace(Regex("!\\[[^\\]]*\\]\\([^)]*\\)"), " ")
+         .replace(Regex("(?im)^\\h*(?:Home(?:\\h*[>›»|].*)?|Menu|Skip to (?:main )?content)\\h*$"), " ")
+         .replace(Regex("(?i)\\b(?:we use cookies|this (?:website|site) uses cookies)\\b[^.!?\\n]*(?:[.!?]|$)"), " ")

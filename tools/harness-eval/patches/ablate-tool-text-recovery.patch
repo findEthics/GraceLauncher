@@ -1,0 +1,13 @@
+# Leave-one-out: a search request written as plain text is no longer recovered into a tool call.
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
+index 80311f3..f4c6edd 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
+@@ -40,6 +40,7 @@ internal object WebToolText {
+         }
+ 
+     fun query(text: String): String? {
++        if (true) return null
+         if (!text.startsWith(prefix)) return null
+         val query = text.removePrefix(prefix)
+         if (query != query.trim() || query.any { it in "\"<>|" } || suspicious(query)) return null

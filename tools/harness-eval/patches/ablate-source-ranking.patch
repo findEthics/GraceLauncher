@@ -1,0 +1,16 @@
+# Leave-one-out: keep provider order (still filtered and deduplicated) instead of ranking hubs, spam and stale pages last.
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
+index 80311f3..ea1d007 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
+@@ -133,6 +133,10 @@ internal object TavilySearch {
+         .replace(Regex("\\s+"), " ").trim()
+ 
+     internal fun rankedSources(sources: List<WebSource>): List<WebSource> {
++        val kept = sources.filter { WebSource.safeUrl(it.url) && it.title.isNotBlank() && it.content.isNotBlank() }
++        val unordered = mutableListOf<WebSource>()
++        kept.forEach { candidate -> if (unordered.none { sameSource(it, candidate) }) unordered += candidate }
++        if (unordered.isNotEmpty() || kept.isEmpty()) return unordered
+         val hubs = Regex("/(?:topics?|where|category|tag)(?:/|$)|all-time|/results/\\d{4}(?:/|$)", RegexOption.IGNORE_CASE)
+         val hubTitle = Regex("^(?:(?:${searchCountries.joinToString("|")}|UK|US) - BBC News|Latest News,.*)$", RegexOption.IGNORE_CASE)
+         val currentYear = Regex("\\b${java.time.Year.now().value}\\b")

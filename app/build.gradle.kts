@@ -136,6 +136,12 @@ android {
     }
     // These local tests fake Context/Bundle access, not Android framework behavior.
     testOptions { unitTests.isReturnDefaultValues = true }
+
+    // grace-eval: task model, replay and trace code shared by the host (test) and device (androidTest) runners.
+    sourceSets {
+        getByName("test").kotlin.directories.add("src/sharedTest/java")
+        getByName("androidTest").kotlin.directories.add("src/sharedTest/java")
+    }
 }
 
 room {
@@ -193,7 +199,7 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 }
 tasks.withType<Test>().configureEach {
     // Opt-in real-model runs; when a property is absent the opt-in classes Assume-skip.
-    listOf("hostModelPath", "hostBackend", "harnessEval").forEach { k ->
+    listOf("hostModelPath", "hostBackend", "harnessEval", "evalOut", "evalHarness", "evalTasks", "evalOverlay", "evalLiveBudget").forEach { k ->
         providers.gradleProperty(k).orNull?.let { systemProperty(k, it) }
     }
 }

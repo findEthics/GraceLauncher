@@ -1,0 +1,13 @@
+# Leave-one-out: replay earlier replies without the bounded "Sources:" footnotes and Wikipedia attribution.
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/TurnEvidence.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/TurnEvidence.kt
+index 715a938..9876767 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/TurnEvidence.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/TurnEvidence.kt
+@@ -21,6 +21,7 @@ internal fun historySourceTokens(history: List<ChatTurn>, turn: ChatTurn): Int {
+ }
+ 
+ internal fun historyResponse(turn: ChatTurn, sourceTokens: Int = 120): String {
++    if (turn.source != ChatSource.NOTES) return turn.response
+     if (turn.source == ChatSource.NOTES) {
+         val proposals = turn.notesProposals.joinToString("\n") { p ->
+             val state = when (p.state) {

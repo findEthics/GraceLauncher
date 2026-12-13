@@ -1,0 +1,38 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "zllm-openai": {
+      "package": "@opencode/ai/providers/openai/responses",
+      "settings": {
+        "baseURL": "https://zllm.data.zalan.do/v1/",
+        "apiKey": "{env:ZLLM_TOKEN}"
+      },
+      "models": {
+        "openai/gpt-6-luna": {
+          "name": "gpt-6-luna",
+          "variants": [
+            {
+              "id": "xhigh",
+              "settings": {
+                "reasoningEffort": "xhigh",
+                "reasoningSummary": "auto"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "zllm-bedrock": {
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": {
+        "baseURL": "https://zllm.data.zalan.do/v1/",
+        "apiKey": "{env:ZLLM_TOKEN}"
+      },
+      "models": {
+        "bedrock/anthropic.claude-opus-5-5": {
+          "name": "claude-opus-5-5"
+        }
+      }
+    }
+  }
+}

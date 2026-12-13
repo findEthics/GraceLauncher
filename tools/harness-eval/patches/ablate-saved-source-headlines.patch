@@ -1,0 +1,13 @@
+# Leave-one-out: drop the Gemma instruction to repeat each saved source headline in "source N" answers.
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/ModelPrompts.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/ModelPrompts.kt
+index 5bb3b4d..22fb311 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/ModelPrompts.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/ModelPrompts.kt
+@@ -28,6 +28,6 @@ internal fun modelNewsInstructions(model: AssistantModel, system: String): Strin
+     if (model == AssistantModel.Qwen2_5_1_5B) system + "\nIf no numbered item answers the question, say that; never answer from memory." else system
+ 
+ internal fun modelSavedInstructions(model: AssistantModel, system: String): String =
+-    if (model == AssistantModel.Gemma4 || model == AssistantModel.Gemma4E4B)
++    if (false)
+         system + "\nRepeat each source's exact Headline in your answer, followed by its summary and numbered citation."
+     else system

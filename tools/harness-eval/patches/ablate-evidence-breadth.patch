@@ -1,0 +1,14 @@
+# Leave-one-out: give the model one source per query instead of three.
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
+index 80311f3..847b0b5 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebSearch.kt
+@@ -57,7 +57,7 @@ internal class WebReplyBuffer {
+ internal object TavilySearch {
+     internal const val MAX_PROVIDER_RESULTS = 20
+     internal const val MAX_REPLY_RESULTS = 10
+-    internal const val MAX_EVIDENCE_PER_QUERY = 3
++    internal const val MAX_EVIDENCE_PER_QUERY = 1
+     internal const val MAX_RESPONSE_BYTES = 65_536
+ 
+     internal fun newsTimeRange(query: String): String? =
