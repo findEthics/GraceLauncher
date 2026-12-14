@@ -508,7 +508,7 @@ def spotcheck_candidates(a, tasks: dict[str, dict]) -> list[dict]:
             if not t or not tr or not any(c["kind"] == "judge" for c in t["criteria"]):
                 continue
             try:
-                verdicts = scorer.judge_task(t, tr, cache, no_judge)
+                verdicts = scorer.judge_task(t, tr, cache, no_judge, n_samples=1)  # the canonical verdicts only
             except LookupError:
                 continue
             for c in t["criteria"]:

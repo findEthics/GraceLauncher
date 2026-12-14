@@ -56,6 +56,22 @@ def cache_key(
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+def resample_dir(cache_dir: Path) -> Path:
+    """Where samples 2-3 of a verdict are stored: beside the cache in use, so a slice cache never writes under the harness data."""
+    return cache_dir.with_name(cache_dir.name + "-resamples")
+
+
+def majority(samples: list[dict[str, dict]]) -> dict[str, dict]:
+    """Per-criterion majority of the samples (odd count). The reason comes from the first sample that agrees; `samples` lists every pass."""
+    out = {}
+    for cid in samples[0]:
+        votes = [s[cid]["pass"] for s in samples]
+        win = sum(votes) * 2 > len(votes)
+        reason = next(s[cid]["reason"] for s in samples if s[cid]["pass"] == win)
+        out[cid] = {"pass": win, "reason": reason, "samples": votes}
+    return out
+
+
 def build_payload(task: str, reply: str, evidence: str, criteria: list[dict]) -> str:
     return json.dumps(
         {

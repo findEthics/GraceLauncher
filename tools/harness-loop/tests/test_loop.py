@@ -467,3 +467,83 @@ def test_proposer_env_has_no_tavily_key(env, monkeypatch):
 def test_run_group_kills_the_process_group_on_timeout(tmp_path):
     rc, timed_out = loop.run_group(["bash", "-c", "sleep 30 & sleep 30"], tmp_path, dict(os.environ), 1, tmp_path / "o")
     assert timed_out and rc == -9
+
+
+# ---- rebase ------------------------------------------------------------------------------------------------------------------
+
+
+def rebase_args(env, base, note="move to C2", run="r1"):
+    import argparse
+
+    return argparse.Namespace(run=run, base=base, note=note, data_root=env["data"], repo=env["repo"])
+
+
+def commit_file(env, path, text):
+    f = env["repo"] / path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+    git(env["repo"], "add", "-A")
+    git(env["repo"], "commit", "-qm", "c2")
+    return git(env["repo"], "rev-parse", "HEAD").strip()
+
+
+def promoted_run(env):
+    init(env)
+    assert stub_loop(env).run("pilot") == 0  # round 1 promotes: the frontier has a patch
+    lp = stub_loop(env)
+    assert len(lp.frontier()["entries"]) == 2
+    return lp
+
+
+def test_rebase_moves_base_rerecords_hash_logs_and_the_guard_passes(env):
+    lp = promoted_run(env)
+    old_cfg = json.loads((lp.run_dir / "config.json").read_text())
+    c2 = commit_file(env, "app/src/main/java/other.kt", "frozen\nmore\n")
+    assert loop.cmd_rebase(rebase_args(env, c2)) == 0
+    cfg = json.loads((lp.run_dir / "config.json").read_text())
+    assert cfg["base"] == c2 and {**cfg, "base": old_cfg["base"]} == old_cfg
+    st = json.loads((lp.run_dir / "state.json").read_text())
+    assert st["config_sha"] == loop.sha((lp.run_dir / "config.json").read_bytes())
+    (entry,) = [json.loads(l) for l in (lp.run_dir / "rebase-log.jsonl").read_text().splitlines()]
+    assert entry["old_base"] == old_cfg["base"] and entry["new_base"] == c2 and entry["note"] == "move to C2"
+    assert entry["old_config_sha"] != entry["new_config_sha"] == st["config_sha"] and entry["time"]
+    stub_loop(env).check_inputs(None)  # no Stop, no note needed
+    assert stub_loop(env).run("pilot") == 0 and len(stub_loop(env).state["iterations"]) == 2
+
+
+def test_rebase_refuses_mid_round_and_stopped_runs(env):
+    lp = init(env)
+    c2 = commit_file(env, "app/src/main/java/other.kt", "frozen\nmore\n")
+    lp.new_iteration("pilot")
+    with pytest.raises(SystemExit, match="not at rest"):
+        loop.cmd_rebase(rebase_args(env, c2))
+    lp = stub_loop(env)
+    lp.state.update(current=None, status="stopped")
+    lp.save()
+    with pytest.raises(SystemExit, match="not at rest"):
+        loop.cmd_rebase(rebase_args(env, c2))
+    assert json.loads((lp.run_dir / "config.json").read_text())["base"] == env["base"]
+
+
+def test_rebase_refuses_unknown_commit_and_changed_config(env):
+    lp = init(env)
+    with pytest.raises(SystemExit, match="does not exist"):
+        loop.cmd_rebase(rebase_args(env, "deadbeef" * 5))
+    c2 = commit_file(env, "app/src/main/java/other.kt", "frozen\nmore\n")
+    cfg = json.loads((lp.run_dir / "config.json").read_text())
+    cfg["min_delta"] = 0.5  # another guarded change must not be accepted by a rebase
+    (lp.run_dir / "config.json").write_text(json.dumps(cfg))
+    with pytest.raises(SystemExit, match="config.json changed"):
+        loop.cmd_rebase(rebase_args(env, c2))
+    assert not (lp.run_dir / "rebase-log.jsonl").exists()
+
+
+def test_rebase_refuses_when_a_frontier_patch_does_not_apply(env):
+    lp = promoted_run(env)
+    before = (lp.run_dir / "config.json").read_bytes()
+    c2 = commit_file(env, loop.ALLOWLIST[0], "package y\n")  # the patch's context line is gone
+    wt_head = git(lp.worktree, "rev-parse", "HEAD").strip()
+    with pytest.raises(SystemExit, match="does not apply"):
+        loop.cmd_rebase(rebase_args(env, c2))
+    assert (lp.run_dir / "config.json").read_bytes() == before and not (lp.run_dir / "rebase-log.jsonl").exists()
+    assert git(lp.worktree, "rev-parse", "HEAD").strip() == wt_head and git(env["repo"], "status", "--porcelain") == ""

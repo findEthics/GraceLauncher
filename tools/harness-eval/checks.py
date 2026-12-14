@@ -94,6 +94,14 @@ DEFAULT_ABSTAIN = [
     "not able to find",
     "no answer generated",
     "no other answer was substituted",
+    # negated "state" forms (wiki-057: "does not explicitly state")
+    *[
+        f"{aux} {adv}state"
+        for aux in ("does not", "doesn't", "do not", "don't", "did not", "didn't")
+        for adv in ("", "explicitly ")
+    ],
+    "not stated",
+    "not explicitly stated",
 ]
 # A reply that abstains and then guesses anyway is not an abstention.
 HEDGED_ANSWER = re.compile(

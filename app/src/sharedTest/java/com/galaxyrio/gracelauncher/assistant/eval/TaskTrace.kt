@@ -20,7 +20,8 @@ internal class TurnTrace(
     val wikipediaUrls: List<String>, val millis: Long, val failure: String?, val infra: String?,
 )
 
-internal class TaskTrace(val task: String, val now: String, val turns: List<TurnTrace>) {
+/** [failedAttempts]: `Class: message` of each earlier attempt that threw (the task was rerun); empty for a first-try run. */
+internal data class TaskTrace(val task: String, val now: String, val turns: List<TurnTrace>, val failedAttempts: List<String> = emptyList()) {
     /** Multi-turn tasks are scored on the last turn. */
     val reply get() = turns.lastOrNull()?.reply.orEmpty()
     val infraError get() = turns.any { it.infra != null }
@@ -29,6 +30,7 @@ internal class TaskTrace(val task: String, val now: String, val turns: List<Turn
         .put("model_calls", turns.sumOf { it.passes.size }).put("tavily_calls", turns.sumOf { it.tavilyRequests.size })
         .put("wikipedia_calls", turns.sumOf { it.wikipediaUrls.size }).put("infra_error", infraError)
         .put("turns", JSONArray(turns.map(::turnJson)))
+        .apply { if (failedAttempts.isNotEmpty()) put("failed_attempts", JSONArray(failedAttempts)) }
 
     private fun turnJson(t: TurnTrace) = JSONObject().put("user", t.user).put("source", t.source).put("reply", t.reply).put("status", t.status)
         .put("sources", JSONArray(t.sources.map { s ->

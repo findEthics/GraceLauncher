@@ -297,6 +297,7 @@ def main(argv=None) -> int:
                     "pooled",
                     "all_pass",
                     "infra_errors",
+                    "recovered_runtime_errors",
                     "tavily_live_calls",
                 )
             }

@@ -23,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Callable
@@ -448,7 +449,8 @@ def gate_eval(metrics: dict | None, cfg: dict) -> dict[str, list[str]]:
 
 
 def judge_calls(*cache_dirs: Path) -> int:
-    return sum(len(list(d.glob("*.json"))) for d in cache_dirs if d.is_dir())
+    """Judge calls stored so far: canonical entries plus the re-samples kept beside each cache."""
+    return sum(len(list(d.glob("*.json"))) for c in cache_dirs for d in (c, judge.resample_dir(c)) if d.is_dir())
 
 
 def ledger_used(run_dir: Path) -> int:
@@ -929,7 +931,7 @@ class Loop:
                 if (Path(d) / f).is_file() and (Path(d) / f).stat().st_size > 5_000_000
             ],
         )
-        cur["slice_judge_calls"] = len(list(scratch.rglob("judge-cache/*.json")))
+        cur["slice_judge_calls"] = len(list(scratch.rglob("judge-cache*/*.json")))
         name = (read_json(pend) or {}).get("name") if pend.exists() else None
         if isinstance(name, str) and re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", name
@@ -1457,6 +1459,67 @@ def cmd_run(a) -> int:
     return Loop(a.run, a.data_root, cls, repo=a.repo).run(a.phase, a.prompt_note)
 
 
+REST_STATUSES = ("initialized", "awaiting_review", "pilot_complete", "main_complete")
+
+
+def cmd_rebase(a) -> int:
+    """Moves a run at rest to a new base commit: config.json `base`, the recorded config hash and a rebase-log.jsonl line.
+    Refuses unless the config is otherwise untouched and every frontier patch applies to the new base (checked in a scratch index)."""
+    lp = Loop(a.run, a.data_root, repo=a.repo)
+    st = lp.state
+    if not st:
+        raise SystemExit(f"no such run {a.run}")
+    if st.get("current") or st.get("status") not in REST_STATUSES:
+        raise SystemExit(f"run is not at rest (status {st.get('status')}); finish or resolve it first")
+    cfg_path = lp.run_dir / "config.json"
+    old_sha = sha(cfg_path.read_bytes())
+    if old_sha != st["config_sha"]:
+        raise SystemExit("config.json changed after init: rebase would accept it; resolve that first")
+    r = git(a.repo, "rev-parse", "--verify", a.base + "^{commit}", check=False)
+    if r.returncode:
+        raise SystemExit(f"commit {a.base} does not exist")
+    new = r.stdout.strip()
+    if new == lp.cfg["base"]:
+        raise SystemExit("run is already at that base")
+    if git(a.repo, "cat-file", "-e", f"{new}:tools/harness-loop/loop.py", check=False).returncode:
+        raise SystemExit("base commit must contain tools/harness-loop (a worktree sees only committed files)")
+    with tempfile.TemporaryDirectory() as tmp:
+        idx = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        env = {**os.environ, **idx}
+        subprocess.run(["git", "read-tree", new], cwd=a.repo, env=env, check=True, capture_output=True)
+        for e in lp.frontier()["entries"]:
+            if not e.get("patch"):
+                continue
+            patch = lp.run_dir / e["patch"]
+            if not patch.is_file():
+                raise SystemExit(f"frontier entry {e['n']}: {e['patch']} is missing")
+            if patch.stat().st_size and subprocess.run(
+                ["git", "apply", "--cached", "--check", "--binary", str(patch)], cwd=a.repo, env=env, capture_output=True
+            ).returncode:
+                raise SystemExit(f"frontier entry {e['n']}: {e['patch']} does not apply to {new[:12]}")
+    old = lp.cfg["base"]
+    write_json(cfg_path, {**lp.cfg, "base": new})
+    new_sha = sha(cfg_path.read_bytes())
+    with open(lp.run_dir / "rebase-log.jsonl", "a") as f:
+        f.write(
+            json.dumps(
+                {
+                    "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "old_base": old,
+                    "new_base": new,
+                    "old_config_sha": old_sha,
+                    "new_config_sha": new_sha,
+                    "note": a.note,
+                }
+            )
+            + "\n"
+        )
+    st["config_sha"] = new_sha
+    lp.save()
+    print(json.dumps({"run": a.run, "old_base": old, "new_base": new, "config_sha": new_sha}))
+    return 0
+
+
 def install_signal_restore(lp: Loop) -> None:
     def handler(sig, frame):
         lp.restore_protected()
@@ -1577,14 +1640,16 @@ def cmd_smoke(a) -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "run", "resume", "status", "final", "smoke"):
+    for name in ("init", "run", "resume", "status", "final", "smoke", "rebase"):
         s = sub.add_parser(name)
         s.add_argument("--data-root", type=Path, default=DATA_ROOT)
         s.add_argument("--repo", type=Path, default=REPO)
         if name != "smoke":
             s.add_argument("--run", required=True)
-        if name == "init":
+        if name in ("init", "rebase"):
             s.add_argument("--base", required=True)
+        if name == "rebase":
+            s.add_argument("--note", required=True)
         if name == "run":
             s.add_argument("--phase", choices=["pilot", "main"], required=True)
             s.add_argument("--prompt-note")
@@ -1604,6 +1669,8 @@ def main(argv=None) -> int:
         return cmd_init(a)
     if a.cmd == "smoke":
         return cmd_smoke(a)
+    if a.cmd == "rebase":
+        return cmd_rebase(a)
     lp = Loop(a.run, a.data_root, repo=a.repo)
     install_signal_restore(lp)
     if a.cmd == "run":

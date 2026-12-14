@@ -70,6 +70,24 @@ def test_finalize_valid_run(tmp_path):
     assert json.loads((a.out / "metrics.json").read_text())["valid"] is True
 
 
+def test_finalize_recovered_rerun_keeps_the_eval_valid_and_is_counted(tmp_path):
+    a, tasks, split = _setup(tmp_path, {"t1": make_trace(failed_attempts=["IllegalStateException: boom"]), "t2": make_trace("Rome")})
+    (a.out / "run.json").write_text(json.dumps({"tavily_live_calls": 0, "replay_misses": 0}))
+    r = evaluate.finalize(a, tasks, 0, 0.0, split)
+    assert r["valid"] and r["infra_errors"] == 0 and r["recovered_runtime_errors"] == 1 and r["tasks"] == 2
+
+
+def test_finalize_all_attempts_failed_is_a_scored_failure_not_an_invalid_eval(tmp_path):
+    bad = make_trace("", failed_attempts=["X: 1", "X: 2", "X: 3"])
+    bad["turns"][0].update(status="FAILED", failure="X: 3")
+    a, tasks, split = _setup(tmp_path, {"t1": bad, "t2": make_trace()})
+    (a.out / "run.json").write_text(json.dumps({"tavily_live_calls": 0, "replay_misses": 0}))
+    r = evaluate.finalize(a, tasks, 0, 0.0, split)
+    assert r["valid"] and r["infra_errors"] == 0 and r["tasks"] == 2
+    row = next(x for x in r["rows"] if x["id"] == "t1")
+    assert row["harness_failure"] and not row["all_pass"] and r["all_pass"] == 0.5
+
+
 def test_finalize_invalid_on_missing_trace_miss_exit_or_manifest(tmp_path):
     a, tasks, split = _setup(tmp_path, {"t1": make_trace()})
     (a.out / "run.json").write_text(json.dumps({"replay_misses": 2}))

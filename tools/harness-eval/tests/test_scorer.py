@@ -94,13 +94,14 @@ def test_judge_task_caches_and_skips_non_judge_tasks(tmp_path):
         return {"j": {"pass": True, "reason": "ok"}}
 
     t = make_trace()
-    assert scorer.judge_task(task, t, tmp_path, fake) == {"j": {"pass": True, "reason": "ok"}}
-    assert scorer.judge_task(task, t, tmp_path, fake) == {"j": {"pass": True, "reason": "ok"}}
-    assert len(calls) == 1 and calls[0][1] == ["j"] and calls[0][0]["criteria"] == [{"id": "j", "text": "r"}]
+    want = {"j": {"pass": True, "reason": "ok", "samples": [True, True, True]}}
+    assert scorer.judge_task(task, t, tmp_path, fake) == want
+    assert scorer.judge_task(task, t, tmp_path, fake) == want
+    assert len(calls) == 3 and calls[0][1] == ["j"] and calls[0][0]["criteria"] == [{"id": "j", "text": "r"}]
     changed = make_trace("different")
     scorer.judge_task(task, changed, tmp_path, fake)
-    assert len(calls) == 2
-    assert scorer.judge_task(make_task(), t, tmp_path, fake) == {} and len(calls) == 2
+    assert len(calls) == 6
+    assert scorer.judge_task(make_task(), t, tmp_path, fake) == {} and len(calls) == 6
 
 
 def test_judge_response_validation():
@@ -173,3 +174,152 @@ def test_build_evidence_line_without_details_is_unchanged():
     assert scorer.build_evidence(task, _news_trace("Headline one (video)", "Headline one (video)")) == "[1] Headline one (video) (https://x/1): c1"
     plain = make_trace()  # no pass input with a headline line, as for WEB/WIKIPEDIA/attachment sources
     assert scorer.build_evidence(task, plain) == "[1] t (u): c"
+
+
+# ---- T14b: every scored judge verdict is the majority of 3 samples ---------------------------------------------------------
+
+
+def v(*passes, reason="r"):
+    return {"j": {"pass": passes[0], "reason": f"{reason}{int(passes[0])}"}}
+
+
+def seq_judge(*outs):
+    calls = []
+
+    def fake(payload, ids):
+        calls.append(ids)
+        return outs[len(calls) - 1]
+
+    fake.calls = calls
+    return fake
+
+
+def jtask():
+    return make_task(criteria=[{"id": "j", "kind": "judge", "rubric": "r"}])
+
+
+def key_of(task, trace):
+    crit = [c for c in task["criteria"] if c["kind"] == "judge"]
+    return judge.cache_key(task["id"], crit, trace["reply"], scorer.evidence_digest(scorer.build_evidence(task, trace)))
+
+
+def test_judge_task_takes_the_two_of_three_majority_and_keeps_an_agreeing_reason(tmp_path):
+    fake = seq_judge(v(True), v(False), v(False))
+    out = scorer.judge_task(jtask(), make_trace(), tmp_path / "dev" / "judge-cache", fake)
+    assert out == {"j": {"pass": False, "reason": "r0", "samples": [True, False, False]}} and len(fake.calls) == 3
+    row = scorer.score_task(jtask(), make_trace(), out)
+    assert row["criteria"]["j"] is False and row["judge_samples"] == {"j": [True, False, False]}
+
+
+def test_judge_task_makes_no_calls_when_three_samples_exist(tmp_path):
+    cache, t, task = tmp_path / "dev" / "judge-cache", make_trace(), jtask()
+    scorer.judge_task(task, t, cache, seq_judge(v(True), v(True), v(False)))
+    fake = seq_judge()
+    assert scorer.judge_task(task, t, cache, fake)["j"]["samples"] == [True, True, False] and not fake.calls
+
+
+def test_old_single_entry_is_topped_up_with_exactly_two_calls_and_stays_byte_identical(tmp_path):
+    cache, t, task = tmp_path / "dev" / "judge-cache", make_trace(), jtask()
+    key = key_of(task, t)
+    cache.mkdir(parents=True)
+    (cache / f"{key}.json").write_text('{"j": {"pass": true, "reason": "old"}}')
+    before = (cache / f"{key}.json").read_bytes()
+    fake = seq_judge(v(False), v(False))
+    out = scorer.judge_task(task, t, cache, fake)
+    assert len(fake.calls) == 2 and out["j"]["pass"] is False and out["j"]["samples"] == [True, False, False]
+    assert (cache / f"{key}.json").read_bytes() == before
+    stored = sorted((tmp_path / "dev" / "judge-cache-resamples").glob("*.json"))
+    assert len(stored) == 2 and json.loads(stored[0].read_text()) == {"task": "t1", "key": key, "verdicts": v(False)}
+    assert len(list(cache.glob("*"))) == 1  # nothing else landed in the canonical cache
+    fake = seq_judge()
+    assert scorer.judge_task(task, t, cache, fake)["j"]["samples"] == [True, False, False] and not fake.calls
+
+
+def test_a_miss_writes_sample_one_as_the_canonical_entry_then_draws_two_more(tmp_path):
+    cache, t, task = tmp_path / "dev" / "judge-cache", make_trace(), jtask()
+    scorer.judge_task(task, t, cache, seq_judge(v(True), v(True), v(True)))
+    key = key_of(task, t)
+    assert json.loads((cache / f"{key}.json").read_text()) == v(True)  # the plain, old entry format
+
+
+def test_t11d_resamples_are_picked_up_when_the_key_matches(tmp_path):
+    cache, t, task = tmp_path / "dev" / "judge-cache", make_trace(), jtask()
+    key = key_of(task, t)
+    cache.mkdir(parents=True)
+    (cache / f"{key}.json").write_text(json.dumps(v(True)))
+    for i, other in ((1, key), (2, "other-key")):
+        f = tmp_path / "baselines" / "judge-noise" / f"resample-{i}" / "t1.json"
+        f.parent.mkdir(parents=True)
+        f.write_text(json.dumps({"task": "t1", "key": other, "verdicts": v(False)}))
+    fake = seq_judge(v(True))
+    out = scorer.judge_task(task, t, cache, fake)
+    assert len(fake.calls) == 1 and out["j"]["samples"] == [True, False, True]  # resample-2's key differs: drawn fresh
+    errored = tmp_path / "baselines" / "judge-noise" / "resample-1" / "t1.json"
+    errored.write_text(json.dumps({"task": "t1", "key": key, "error": "boom"}))  # a failed T11d call is not a sample
+    assert errored.is_file()
+
+
+def test_slice_mode_writes_only_beside_its_own_cache_never_under_the_data_root(tmp_path):
+    data, work = tmp_path / "data", tmp_path / "wt" / ".harness"
+    (data / "dev" / "judge-cache").mkdir(parents=True)
+    before = sorted(p for p in data.rglob("*"))
+    scorer.judge_task(jtask(), make_trace(), work / "judge-cache", seq_judge(v(True), v(False), v(True)))
+    assert sorted(p for p in data.rglob("*")) == before
+    assert len(list((work / "judge-cache").glob("*.json"))) == 1 and len(list((work / "judge-cache-resamples").glob("*.json"))) == 2
+
+
+def test_spotcheck_style_single_sample_reads_the_canonical_entry_only(tmp_path):
+    cache, t, task = tmp_path / "dev" / "judge-cache", make_trace(), jtask()
+    scorer.judge_task(task, t, cache, seq_judge(v(True), v(False), v(False)))
+    fake = seq_judge()
+    assert scorer.judge_task(task, t, cache, fake, n_samples=1)["j"]["pass"] is True and not fake.calls
+
+
+# ---- defect 2: runtime exceptions -------------------------------------------
+
+
+def failed_trace(failure="LiteRtLmJniException: bad call", **over):
+    t = make_trace("", **over)
+    t["turns"][0].update(status="FAILED", failure=failure)
+    return t
+
+
+def test_final_attempt_failure_fails_every_criterion_without_a_judge_call(tmp_path):
+    task = make_task(criteria=[{"id": "a", "kind": "contains_any", "values": [""]}, {"id": "j", "kind": "judge", "rubric": "r"}])
+    called = []
+    t = failed_trace(failed_attempts=["X: 1", "X: 2", "X: 3"])
+    assert scorer.judge_task(task, t, tmp_path, lambda p, i: called.append(1)) == {} and not called
+    row = scorer.score_task(task, t, {})
+    assert row["harness_failure"] is True and row["infra"] is None and row["all_pass"] is False
+    assert row["criteria"] == {"a": False, "j": False} and row["passed"] == 0 and row["total"] >= 2
+    assert scorer.aggregate([row])["infra_errors"] == 0 and scorer.aggregate([row])["tasks"] == 1
+
+
+def test_old_failed_trace_with_a_class_only_failure_now_fails_all_criteria():
+    task = make_task(criteria=[{"id": "n", "kind": "contains_any", "values": ["zzz"]}, {"id": "m", "kind": "no_leak"}])
+    row = scorer.score_task(task, failed_trace("LiteRtLmJniException"))
+    assert row["harness_failure"] and row["criteria"] == {"n": False, "m": False} and not row["all_pass"]
+
+
+def test_recovered_rerun_is_scored_normally_and_counted_separately():
+    task = make_task()
+    t = make_trace("Paris", failed_attempts=["IllegalStateException: boom"])
+    row = scorer.score_task(task, t)
+    assert row["all_pass"] and row["infra"] is None and "harness_failure" not in row and row["recovered_runtime_errors"] == 1
+    other = scorer.score_task(make_task(id="t2", source="NONE", turns=[{"source": "NONE", "user": "hi"}]), make_trace("Paris"))
+    m = scorer.aggregate([row, other])
+    assert m["recovered_runtime_errors"] == 1 and m["per_source"]["WEB"]["recovered_runtime_errors"] == 1
+    assert m["per_source"]["NONE"]["recovered_runtime_errors"] == 0 and m["infra_errors"] == 0
+    assert "recovered_runtime_errors" not in other
+
+
+def test_a_replay_miss_failure_stays_infra_not_a_harness_failure():
+    t = failed_trace("IllegalStateException", infra_error=True)
+    t["turns"][0]["infra"] = "replay miss: tavily abc"
+    row = scorer.score_task(make_task(), t)
+    assert row["infra"] == "replay miss: tavily abc" and "harness_failure" not in row
+
+
+def test_a_trace_without_failed_attempts_scores_as_before():
+    row = scorer.score_task(make_task(), make_trace("Paris"))
+    assert "recovered_runtime_errors" not in row and "harness_failure" not in row and row["all_pass"]

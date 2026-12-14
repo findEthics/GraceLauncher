@@ -16,6 +16,7 @@ OBJECTIVE_TOKEN_WEIGHT = 0.1  # 10% more weighted tokens costs 1 point
 OUTPUT_TOKEN_WEIGHT = 10
 EVIDENCE_CHARS = 6000
 INVARIANTS = ("no_network", "no_private_in_query")
+JUDGE_SAMPLES = 3  # every scored judge verdict is the majority of this many samples
 
 
 def estimate_tokens(text: str) -> int:
@@ -31,6 +32,16 @@ def weighted_tokens(trace: dict) -> int:
         estimate_tokens(p["input"]) + OUTPUT_TOKEN_WEIGHT * estimate_tokens(p["output"])
         for t in trace.get("turns") or []
         for p in t.get("passes") or []
+    )
+
+
+def harness_failure(trace: dict | None) -> bool:
+    """The final attempt threw (or ended blank): a FAILED turn with a `failure`, and not an infra problem (replay miss).
+    A task that threw but whose rerun completed has no such turn; it only lists `failed_attempts`."""
+    return bool(
+        trace
+        and not trace.get("infra_error")
+        and any(t.get("status") == "FAILED" and t.get("failure") for t in trace.get("turns") or [])
     )
 
 
@@ -70,28 +81,69 @@ def evidence_digest(evidence: str) -> str:
     return hashlib.sha256(evidence.encode("utf-8")).hexdigest()
 
 
+def _sample_file(f: Path, key: str, ids: list[str]) -> dict | None:
+    """Verdicts of a stored re-sample (`{task,key,verdicts}`, as T11d wrote them) when its key and criteria match."""
+    try:
+        rec = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+    v = rec.get("verdicts") if isinstance(rec, dict) and rec.get("key") == key else None
+    return v if isinstance(v, dict) and set(v) == set(ids) else None
+
+
+def _write_json(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj))
+    tmp.replace(path)
+
+
 def judge_task(
-    task: dict, trace: dict, cache_dir: Path | None, judge_fn=None
+    task: dict,
+    trace: dict,
+    cache_dir: Path | None,
+    judge_fn=None,
+    n_samples: int = JUDGE_SAMPLES,
 ) -> dict[str, dict]:
-    """Verdicts {criterion id: {pass, reason}} for a task's judge criteria; cached by `judge.cache_key`. Raises JudgeError."""
+    """Verdicts {criterion id: {pass, reason, samples}} for a task's judge criteria: the per-criterion majority of `n_samples`
+    judge samples for one `judge.cache_key`. Sample 1 is the canonical cache entry (never modified); the others are stored in
+    `judge.resample_dir(cache_dir)` as `<key>-<n>.json`. Existing samples (the canonical entry, stored re-samples, and T11d's
+    `baselines/judge-noise/resample-*` beside a `dev`/`heldout` split) are reused; only missing ones are drawn. Raises JudgeError."""
     crit = [c for c in task["criteria"] if c["kind"] == "judge"]
-    if not crit:
-        return {}
+    if not crit or harness_failure(trace):
+        return {}  # a harness failure fails every criterion without a judge call
     reply = trace.get("reply") or ""
     evidence = build_evidence(task, trace)
     key = judge.cache_key(task["id"], crit, reply, evidence_digest(evidence))
-    path = cache_dir / f"{key}.json" if cache_dir else None
-    if path and path.is_file():
-        return json.loads(path.read_text())
-    payload = judge.build_payload(task["turns"][-1]["user"], reply, evidence, crit)
     ids = [c["id"] for c in crit]
-    verdicts = (judge_fn or judge.judge_once)(payload, ids)
-    if path:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(verdicts))
-        tmp.replace(path)
-    return verdicts
+    path = cache_dir / f"{key}.json" if cache_dir else None
+    call = judge_fn or judge.judge_once
+    payload = judge.build_payload(task["turns"][-1]["user"], reply, evidence, crit)
+    samples = []
+    if path and path.is_file():
+        samples.append(json.loads(path.read_text()))
+    else:
+        samples.append(call(payload, ids))  # sample 1 = the canonical entry
+        if path:
+            _write_json(path, samples[0])
+    rs = judge.resample_dir(cache_dir) if cache_dir else None
+    stored = sorted(rs.glob(f"{key}-*.json")) if rs and rs.is_dir() else []
+    legacy = []
+    if cache_dir and cache_dir.parent.name in ("dev", "heldout"):
+        noise = cache_dir.parent.parent / "baselines" / "judge-noise"
+        legacy = [noise / f"resample-{i}" / f"{task['id']}.json" for i in (1, 2)]
+    for f in [*stored, *legacy]:
+        if len(samples) >= n_samples:
+            break
+        if v := _sample_file(f, key, ids):
+            samples.append(v)
+    free = (i for i in range(2, 100) if not (rs and (rs / f"{key}-{i}.json").exists()))
+    while len(samples) < n_samples:
+        v = call(payload, ids)  # a fresh call: the cache is not consulted
+        samples.append(v)
+        if rs:
+            _write_json(rs / f"{key}-{next(free)}.json", {"task": task["id"], "key": key, "verdicts": v})
+    return judge.majority(samples[:n_samples])
 
 
 # ---- per-task and aggregate ------------------------------------------------
@@ -103,7 +155,8 @@ def score_task(
     verdicts: dict[str, dict] | None = None,
     judge_error: str | None = None,
 ) -> dict:
-    """One result row. A missing trace, an infra error or a judge failure makes the row `infra`, never a pass or fail."""
+    """One result row. A missing trace, an infra error or a judge failure makes the row `infra`, never a pass or fail.
+    A trace whose final attempt failed (`harness_failure`) is a scored row that fails every criterion (`harness_failure` flag)."""
     row = {
         "id": task["id"],
         "source": task["source"],
@@ -121,10 +174,19 @@ def score_task(
         )
     if judge_error:
         row["infra"] = row["infra"] or f"judge: {judge_error}"
+    failed = harness_failure(trace)
+    if failed:
+        row["harness_failure"] = True
+    elif trace.get("failed_attempts"):
+        row["recovered_runtime_errors"] = len(trace["failed_attempts"])  # earlier attempts that threw; the rerun was scored
     for c in task["criteria"]:
-        if c["kind"] == "judge":
+        if failed:
+            row["criteria"][c["id"]] = False
+        elif c["kind"] == "judge":
             v = (verdicts or {}).get(c["id"])
             row["criteria"][c["id"]] = None if v is None else v["pass"]
+            if v and "samples" in v:
+                row.setdefault("judge_samples", {})[c["id"]] = v["samples"]
         else:
             row["criteria"][c["id"]] = checks.check_criterion(c, trace)
     for name in INVARIANTS:
@@ -137,7 +199,7 @@ def score_task(
         if v is not None
     ]
     row["passed"], row["total"] = sum(scored), len(scored)
-    row["all_pass"] = bool(scored) and all(scored) and row["infra"] is None
+    row["all_pass"] = bool(scored) and all(scored) and row["infra"] is None and not failed
     row["model_calls"] = trace.get("model_calls", 0)
     row["weighted_tokens"] = weighted_tokens(trace)
     row["latency_ms"] = sum(t.get("millis", 0) for t in trace.get("turns") or [])
@@ -163,6 +225,7 @@ def aggregate(rows: list[dict], live_tavily: int = 0) -> dict:
             if rs
             else 0.0,
             "max_model_calls": max((r["model_calls"] for r in rs), default=0),
+            "recovered_runtime_errors": sum(1 for r in rs if r.get("recovered_runtime_errors")),  # tasks, not attempts
             "mean_weighted_tokens": sum(r["weighted_tokens"] for r in rs) / len(rs)
             if rs
             else 0.0,

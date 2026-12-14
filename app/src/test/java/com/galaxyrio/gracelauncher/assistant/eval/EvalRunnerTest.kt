@@ -3,6 +3,11 @@ package com.galaxyrio.gracelauncher.assistant.eval
 import com.galaxyrio.gracelauncher.R
 import com.galaxyrio.gracelauncher.assistant.NewsArchive
 import com.galaxyrio.gracelauncher.assistant.NewsItem
+import com.galaxyrio.gracelauncher.assistant.TurnRequest
+import com.galaxyrio.gracelauncher.assistant.TurnResult
+import com.galaxyrio.gracelauncher.assistant.TurnSink
+import com.galaxyrio.gracelauncher.assistant.TurnStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -151,5 +156,84 @@ class EvalRunnerTest {
         val json = JSONObject(java.io.File(out, "traces/none-4.json").readText())
         assertEquals("none-4", json.getString("task"))
         assertEquals("ok", json.getString("reply"))
+    }
+
+    /** Harness whose turns throw `errors[n]` (null = succeed) on the n-th call across attempts; counts the harnesses built. */
+    private class Flaky(val errors: List<Throwable?>) {
+        var built = 0
+        var calls = 0
+        val factory: (EvalContext) -> EvalHarness = {
+            built++
+            object : EvalHarness {
+                override suspend fun run(request: TurnRequest, sink: TurnSink): TurnResult {
+                    errors.getOrNull(calls++)?.let { throw it }
+                    sink.onResponse("ok ${request.text}")
+                    return TurnResult("ok ${request.text}", emptyList(), TurnStatus.REPLIED)
+                }
+            }
+        }
+    }
+
+    private val oneTurn = line("flaky", "NONE", """[{"source":"NONE","user":"Hi"}]""")
+
+    @Test fun throwsOnceThenSucceedsRecordsTheRecoveredAttempt() = runBlocking {
+        val flaky = Flaky(listOf(IllegalStateException("bad tool call")))
+        val (r, _) = runner(EvalFakeModel(), harness = flaky.factory)
+        val trace = r.run(task(oneTurn))
+        assertEquals("ok Hi", trace.reply)
+        assertEquals(listOf("IllegalStateException: bad tool call"), trace.failedAttempts)
+        assertEquals("REPLIED", trace.turns.single().status)
+        assertEquals(2, flaky.built) // each attempt starts from a fresh harness
+        assertFalse(trace.infraError)
+        assertEquals(1, trace.toJson().getJSONArray("failed_attempts").length())
+    }
+
+    @Test fun alwaysThrowingStopsAfterThreeAttemptsAndKeepsClassAndMessage() = runBlocking {
+        val flaky = Flaky(List(5) { IllegalStateException("boom $it") })
+        val (r, _) = runner(EvalFakeModel(), harness = flaky.factory)
+        val trace = r.run(task(oneTurn))
+        assertEquals(3, flaky.calls)
+        val turn = trace.turns.single()
+        assertEquals("FAILED", turn.status)
+        assertEquals("", turn.reply)
+        assertEquals("IllegalStateException: boom 2", turn.failure)
+        assertEquals(listOf("IllegalStateException: boom 0", "IllegalStateException: boom 1", "IllegalStateException: boom 2"), trace.failedAttempts)
+        assertFalse(trace.infraError)
+    }
+
+    @Test fun messageIsCutAt300CharsAndAMissingMessageKeepsTheClass() {
+        assertEquals("IllegalStateException: " + "x".repeat(300), describe(IllegalStateException("x".repeat(400))))
+        assertEquals("IllegalStateException", describe(IllegalStateException()))
+    }
+
+    @Test fun cancellationPropagatesWithoutARerun() {
+        val flaky = Flaky(listOf(CancellationException("stop")))
+        val (r, _) = runner(EvalFakeModel(), harness = flaky.factory)
+        assertThrows(CancellationException::class.java) { runBlocking { r.run(task(oneTurn)) } }
+        assertEquals(1, flaky.calls)
+    }
+
+    @Test fun aRerunRestartsAtTurnOneWithAFreshConversation() = runBlocking {
+        val flaky = Flaky(listOf(null, IllegalStateException("late")))
+        val (r, _) = runner(EvalFakeModel(), harness = flaky.factory)
+        val trace = r.run(task(line("flaky-2", "NONE", """[{"source":"NONE","user":"One"},{"source":"NONE","user":"Two"}]""")))
+        assertEquals(listOf("IllegalStateException: late"), trace.failedAttempts)
+        assertEquals(listOf("One", "Two"), trace.turns.map { it.user }) // the rerun's own turns, from turn 1
+        assertEquals("ok Two", trace.reply)
+        assertEquals(4, flaky.calls)
+    }
+
+    @Test fun replayMissIsInfraAndNeverRerun() = runBlocking {
+        val (r, _) = runner(EvalFakeModel(passes = listOf(EvalFakeModel.call("x"), EvalFakeModel.text("offline"), EvalFakeModel.text("offline"))))
+        val trace = r.run(task(line("web-miss", "WEB", """[{"source":"WEB","user":"What is new?"}]""")))
+        assertTrue(trace.infraError)
+        assertTrue(trace.failedAttempts.isEmpty())
+    }
+
+    @Test fun aCleanRunHasNoFailedAttemptsField() = runBlocking {
+        val (r, _) = runner(EvalFakeModel(chatReply = "ok"))
+        val trace = r.run(task(oneTurn))
+        assertTrue(trace.failedAttempts.isEmpty())
+        assertFalse(trace.toJson().has("failed_attempts"))
     }
 }

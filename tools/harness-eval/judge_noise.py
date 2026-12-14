@@ -59,7 +59,7 @@ def judged_jobs(
     for t in tasks:
         crit = [c for c in t["criteria"] if c["kind"] == "judge"]
         tr = traces.get(t["id"])
-        if not crit or tr is None:
+        if not crit or tr is None or scorer.harness_failure(tr):
             continue
         evidence = scorer.build_evidence(t, tr)
         key = judge.cache_key(

@@ -335,3 +335,16 @@ def test_word_values_accept_plural_and_adjective_endings():
     assert not _any(["rome"], "A Roman holiday.")  # short stems keep exact matching
     assert not _any(["paris"], "Parisian life.")
     assert not _any(["himalaya"], "not the Himalayan range")
+
+
+def test_abstains_negated_state_forms_but_not_an_affirmative_statement():
+    for reply in [
+        "The article does not explicitly state who won.",  # wiki-057 round 1
+        "The article does not state who won.",  # wiki-057 round 2
+        "It doesn't state it.", "The sources do not state it.", "They don't explicitly state it.",
+        "The page did not state it.", "It didn\u2019t explicitly state it.",
+        "The winner is not stated.", "The winner is not explicitly stated in the sources.",
+    ]:
+        assert checks.check_criterion(crit("abstains"), make_trace(reply)), reply
+    assert not checks.check_criterion(crit("abstains"), make_trace("The article states that Smith won in 1969."))
+    assert not checks.check_criterion(crit("abstains"), make_trace("The article clearly states it was 1969."))

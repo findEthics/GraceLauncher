@@ -69,7 +69,22 @@ internal class EvalRunner(
     private val attachmentInput: (EvalAttachmentSpec) -> AttachmentAnswerInput = ::storedAttachmentInput,
     private val harness: (EvalContext) -> EvalHarness = ::EngineHarness,
 ) {
+    /**
+     * A runtime exception reruns the whole task from turn 1 (fresh conversation, harness and news repository; the replay
+     * overlay is shared, so a rerun never repeats a live fetch), up to [MAX_RERUNS] times. The trace is the last attempt's;
+     * earlier attempts' errors are listed in `failed_attempts`. Cancellation and replay misses (infra) never rerun.
+     */
     suspend fun run(task: EvalTask): TaskTrace {
+        val failed = mutableListOf<String>()
+        while (true) {
+            val (trace, error) = attempt(task)
+            if (error != null) failed += error
+            if (error == null || failed.size > MAX_RERUNS) return trace.copy(failedAttempts = failed.toList())
+        }
+    }
+
+    private suspend fun attempt(task: EvalTask): Pair<TaskTrace, String?> {
+        var thrown: String? = null
         val tavilyRequests = mutableListOf<String>()
         val wikipediaUrls = mutableListOf<String>()
         val infraNotes = mutableListOf<String>()
@@ -109,7 +124,10 @@ internal class EvalRunner(
                 reply = if (result.status == TurnStatus.HANDLED) captured.response else result.reply
                 if (result.status == TurnStatus.REPLIED && reply.isBlank()) { status = "FAILED"; failure = "blank reply" }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { status = "FAILED"; failure = e.javaClass.simpleName }
+            catch (e: Exception) {
+                status = "FAILED"; failure = describe(e)
+                if (infraNotes.isEmpty()) thrown = failure
+            }
             val sources = captured.sources.ifEmpty { result?.sources.orEmpty() }
             turns += TurnTrace(text, spec.source, if (status == "FAILED") "" else reply, status, sources, captured.warning,
                 captured.newsStatus?.toString(), captured.memoryUsed, recording?.drain().orEmpty(), tavilyRequests.toList(), wikipediaUrls.toList(),
@@ -122,7 +140,7 @@ internal class EvalRunner(
                 wikipediaSummaryGenerated = result?.wikipediaSummaryGenerated == true, sourceNumbers = captured.numbers,
                 newsStatus = captured.newsStatus, usedMemory = captured.memoryUsed, attachmentOrigin = attachment != null)
         }
-        return TaskTrace(task.id, task.now, turns)
+        return TaskTrace(task.id, task.now, turns) to thrown
     }
 
     private class Captured : TurnSink {
@@ -143,9 +161,14 @@ internal class EvalRunner(
     }
 
     private companion object {
+        /** `caps.retries` of the run's config.json (2); the runner cannot read the config. */
+        const val MAX_RERUNS = 2
         val SUMMARY_REQUEST = com.galaxyrio.gracelauncher.R.string.assistant_attachment_summary_request
     }
 }
+
+/** `Class: message` (message cut to 300 chars), or just the class when there is no message. */
+internal fun describe(e: Throwable): String = e.message?.takeIf { it.isNotBlank() }?.let { "${e.javaClass.simpleName}: ${it.take(300)}" } ?: e.javaClass.simpleName
 
 /** Stored page/document text stands in for the app's PDF OCR and text extraction; answer preparation runs unchanged. */
 internal fun storedAttachmentInput(a: EvalAttachmentSpec): AttachmentAnswerInput {
