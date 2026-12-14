@@ -149,3 +149,27 @@ def test_ledger_credits(tmp_path):
     assert scorer.ledger_credits(p) == 0
     p.write_text('{"kind":"tavily","key":"a","credits":1}\n{"kind":"wikipedia","key":"b","credits":0}\n\n{"kind":"tavily","key":"c","credits":1}\n')
     assert scorer.ledger_credits(p) == 2
+
+
+def _news_trace(meta_line, title="Headline one"):
+    t = make_trace(sources=0)
+    turn = t["turns"][0]
+    turn["source"] = "NEWS"
+    turn["sources"] = [{"title": title, "url": "https://x/1", "content": "c1", "provider": "NEWS", "published": "2026-12-13T07:13:26Z"}]
+    turn["passes"] = [{"kind": "pass", "input": f"SYSTEM: ...\nNews items retrieved on 2026-12-13\n[1] Headline: {meta_line}\nExcerpt: c1", "output": "o", "millis": 1, "tool_calls": []}]
+    return t
+
+
+def test_build_evidence_adds_the_publisher_and_age_the_model_saw():
+    task = make_task()
+    assert scorer.build_evidence(task, _news_trace("Headline one (BBC News, 3 h ago)")) == "[1] Headline one (https://x/1) (BBC News, 3 h ago): c1"
+    assert scorer.build_evidence(task, _news_trace("Headline one (DW, just now)")).endswith("(DW, just now): c1")
+
+
+def test_build_evidence_line_without_details_is_unchanged():
+    task = make_task()
+    assert scorer.build_evidence(task, _news_trace("Headline one")) == "[1] Headline one (https://x/1): c1"
+    # a title that itself ends in parentheses is not mistaken for details
+    assert scorer.build_evidence(task, _news_trace("Headline one (video)", "Headline one (video)")) == "[1] Headline one (video) (https://x/1): c1"
+    plain = make_trace()  # no pass input with a headline line, as for WEB/WIKIPEDIA/attachment sources
+    assert scorer.build_evidence(task, plain) == "[1] t (u): c"

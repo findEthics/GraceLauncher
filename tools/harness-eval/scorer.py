@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -36,13 +37,27 @@ def weighted_tokens(trace: dict) -> int:
 # ---- judge -----------------------------------------------------------------
 
 
+# `(Publisher, 3 h ago)` / `(3 h ago)` / `(published ...)` at the end of a News evidence line (NewsTurn.render)
+_NEWS_META = re.compile(r"^\[(\d+)\] Headline: .*? \(((?:[^()]*, )?(?:just now|\d+ (?:min|h|d) ago|published [^()]+))\)$", re.M)
+
+
+def news_details(turn: dict) -> dict[int, str]:
+    """Publisher and age per source number, as the News input showed them to the model (last pass of the turn)."""
+    if not (turn.get("passes") and any(s.get("provider") == "NEWS" for s in turn.get("sources") or [])):
+        return {}
+    return {int(m.group(1)): m.group(2) for m in _NEWS_META.finditer(turn["passes"][-1].get("input") or "")}
+
+
 def build_evidence(task: dict, trace: dict) -> str:
-    """Bounded evidence the judge sees: shown sources of the last turn, attachment text, memory bodies."""
+    """Bounded evidence the judge sees: shown sources of the last turn (News also with the publisher and age the model saw),
+    attachment text, memory bodies. A source without those details keeps its line byte-identical (cached verdicts stay valid)."""
     parts = []
     turn = (trace.get("turns") or [{}])[-1]
+    details = news_details(turn)
     for i, s in enumerate(turn.get("sources") or [], 1):
+        meta = f" ({details[i]})" if i in details else ""
         parts.append(
-            f"[{i}] {s.get('title', '')} ({s.get('url', '')}): {s.get('content', '')}"
+            f"[{i}] {s.get('title', '')} ({s.get('url', '')}){meta}: {s.get('content', '')}"
         )
     a = task.get("attachment")
     if a:

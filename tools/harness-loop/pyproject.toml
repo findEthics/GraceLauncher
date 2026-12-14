@@ -1,0 +1,21 @@
+[project]
+name = "harness-loop"
+version = "0.1.0"
+description = "Grace harness optimization loop (standard library only at runtime)"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "../harness-eval"]
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true

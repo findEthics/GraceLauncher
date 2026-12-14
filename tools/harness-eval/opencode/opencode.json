@@ -33,6 +33,11 @@
           "name": "claude-opus-5-5"
         }
       }
+    },
+    "github-copilot": {
+      "models": {
+        "claude-opus-5.5": {}
+      }
     }
   }
 }

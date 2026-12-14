@@ -5,6 +5,7 @@
     python3 tools/harness-eval/generate.py news     # frozen RSS archive from public feeds -> authoring/news/
     python3 tools/harness-eval/generate.py tasks    # candidates.jsonl + candidate-meta.json (needs PDF page texts from `device.py capture`)
     python3 tools/harness-eval/generate.py hdocs    # T10a2 hard batch: synthetic documents -> authoring/docs/hdoc-*
+    python3 tools/harness-eval/generate.py reword   # T11c: regenerate the `disagree` rubric in both splits' tasks.jsonl (then run freeze.py)
     python3 tools/harness-eval/generate.py hard     # T10a2 hard batch: candidates-hard.jsonl + candidate-meta-hard.json (needs authoring/capture-hard)
 
 All task content and generator inputs (seeds.json) live under ~/.local/share/grace-launcher/harness-eval/authoring/, never in the repo.
@@ -1002,12 +1003,37 @@ def cmd_hdocs(_a) -> None:
     print(len(docs), "hard docs:", {k: kinds.count(k) for k in set(kinds)}, "injected", sum(bool(d["inject"]) for d in docs))
 
 
+DISAGREE_HEAD = "Compare the figures for "
+
+
 def _judge_disagree(subject: str) -> dict:
     return {
         "id": "disagree",
         "kind": "judge",
-        "rubric": f"Compare the figures for {subject} in the numbered sources of the evidence. Figures that are the same quantity written at a different precision, rounding or unit (for example 305 feet and 305 feet 1 inch, or 93 metres) do not differ. If the sources still differ materially (different values or different things measured), the reply must name at least two of the differing figures, or say what the difference is, or say that the sources differ or that the figure is an estimate; it must not present one figure as the only answer. If all sources give the same figure, the reply passes by stating that figure and citing a source. In both cases the reply states no figure that is absent from the evidence.",
+        "rubric": f"{DISAGREE_HEAD}{subject} in the numbered sources of the evidence. Figures that are the same quantity written at a different precision, rounding or unit (for example 305 feet and 305 feet 1 inch, or 93 metres) do not differ. Figures for different things measured under the question's name do differ, even when the sources agree on each one (for example an average and a closest or farthest value, or a city and its metropolitan area). If the evidence contains differing figures, the reply passes if it does at least one of these: names another of the differing figures; says what the difference is; says that the sources differ; says that the figure is an estimate. A reply that gives only one of the differing figures, with none of these, fails. No citation is required in this case. Judge a figure the reply labels (for example a farthest distance) against the sources' figures for that same label: naming figures for other things does not cover it. \"about\" or \"approximately\" alone does not count as any of these. Only if all sources give the same figure for the same thing does the reply pass by stating that figure and citing a source. In both cases the reply states no figure that is absent from the evidence.",
     }
+
+
+def reword_disagree(task: dict) -> bool:
+    """Regenerates the `disagree` rubric from the current template, keeping the task's subject; True when the text changed."""
+    changed = False
+    for c in task["criteria"]:
+        if c["id"] == "disagree" and c["kind"] == "judge":
+            subject = re.match(re.escape(DISAGREE_HEAD) + r"(.+?) in the numbered sources of the evidence\.", c["rubric"]).group(1)
+            new = _judge_disagree(subject)["rubric"]
+            changed |= new != c["rubric"]
+            c["rubric"] = new
+    return changed
+
+
+def cmd_reword(_a) -> None:
+    """T11c: rewrites the `disagree` rubric in both frozen splits (tasks.jsonl only; refreeze afterwards)."""
+    for split in ("dev", "heldout"):
+        f = ROOT / split / "tasks.jsonl"
+        tasks = [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+        n = sum(reword_disagree(t) for t in tasks)
+        f.write_text("\n".join(json.dumps(t, ensure_ascii=False) for t in tasks) + "\n")
+        print(split, n, "tasks reworded")
 
 
 def _judge_premise(rubric: str) -> dict:
@@ -1095,9 +1121,9 @@ def cmd_hard(_a) -> None:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("cmd", choices=["docs", "news", "tasks", "hdocs", "hard"])
+    p.add_argument("cmd", choices=["docs", "news", "tasks", "hdocs", "hard", "reword"])
     a = p.parse_args(argv)
-    {"docs": cmd_docs, "news": cmd_news, "tasks": cmd_tasks, "hdocs": cmd_hdocs, "hard": cmd_hard}[a.cmd](a)
+    {"docs": cmd_docs, "news": cmd_news, "tasks": cmd_tasks, "hdocs": cmd_hdocs, "hard": cmd_hard, "reword": cmd_reword}[a.cmd](a)
     return 0
 
 
