@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.2
+
+- Web answers now compare differing figures across sources and say what single-source excerpts don't cover; Wikipedia answers cite a source for each factual sentence.
+
 ## 1.3.1
 
 - Version-only release; no functional changes from Grace 1.3.0.
