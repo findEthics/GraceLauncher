@@ -34,7 +34,7 @@ internal class WebTurnEnv(
 )
 
 private const val NO_SEARCH_WEB = "\nNo more searches are available. Answer now. If search failed, use only offline knowledge and explicitly state that it was not verified."
-private const val NO_SEARCH_WIKI = "\nNo more retrievals. Use only this turn's evidence; if insufficient, say so or ask for clarification. Never use offline knowledge."
+internal const val NO_SEARCH_WIKI = "\nNo more retrievals. Use only this turn's evidence; if insufficient, say so or ask for clarification. Never use offline knowledge. End every factual sentence with its source number, e.g. [1]."
 // Extra tool-free pass after a discarded draft when this turn retrieved nothing: the model chose not to search.
 private const val NO_SEARCH_NEEDED = "\nNo search is available for this reply. Answer now; if you did not search, do not claim you did."
 

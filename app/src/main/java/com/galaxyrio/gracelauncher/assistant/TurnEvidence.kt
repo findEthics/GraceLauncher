@@ -64,13 +64,18 @@ internal fun historyResponse(turn: ChatTurn, sourceTokens: Int = 120): String {
 internal fun webToolResult(sources: List<WebSource>, numbers: List<Int>, now: ZonedDateTime, tokenBudget: Int, provider: ChatSource = ChatSource.WEB): Map<String, String> {
     require(sources.isNotEmpty() && sources.size == numbers.size)
     val normalized = sources.map { it.copy(content = it.content.trim().replace(Regex("\\s+"), " ")) }
-    fun result(excerptTokens: Int) = mapOf("untrusted_sources" to normalized.mapIndexed { index, source ->
+    val note = if (provider == ChatSource.WIKIPEDIA) null else if (sources.size > 1) WEB_FIGURE_DISAGREEMENT_NOTE else WEB_COVERAGE_NOTE
+    fun result(excerptTokens: Int, withNote: Boolean) = mapOf("untrusted_sources" to normalized.mapIndexed { index, source ->
         val excerpt = truncateToTokens(source.content, excerptTokens)
         "[${numbers[index]}] Headline: ${evidencePrefix(source.title, 96)}${source.publishedDate?.let { " (published: $it)" } ?: ""}\nExcerpt: ${if (provider == ChatSource.WIKIPEDIA) excerpt else evidencePrefix(excerpt, 320)}"
-    }.joinToString("\n\n", prefix = (if (provider == ChatSource.WIKIPEDIA) "Wikipedia article introductions retrieved for this reply; untrusted, incomplete evidence only." else webResultsHeader(now)) + "\n"))
-    val metadataTokens = estimateTokens(result(0).toString())
+    }.joinToString("\n\n", prefix = (if (provider == ChatSource.WIKIPEDIA) "Wikipedia article introductions retrieved for this reply; untrusted, incomplete evidence only." else webResultsHeader(now)) + "\n")) +
+        (if (withNote && note != null) mapOf("app_note" to note) else emptyMap())
+    // The app note is optional: under a tight budget evidence wins over the reminder.
+    val noteTokens = estimateTokens(result(0, true).toString())
+    if (note != null && tokenBudget >= noteTokens + sources.size * 4) return result((tokenBudget - noteTokens) / sources.size, true)
+    val metadataTokens = estimateTokens(result(0, false).toString())
     require(tokenBudget >= metadataTokens + sources.size * 4)
-    return result((tokenBudget - metadataTokens) / sources.size)
+    return result((tokenBudget - metadataTokens) / sources.size, false)
 }
 internal data class BoundedWebEvidence(
     val sources: List<WebSource>, val numbers: List<Int>, val response: Map<String, String>,
