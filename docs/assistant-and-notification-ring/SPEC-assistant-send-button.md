@@ -1,7 +1,7 @@
 # Spec: Assistant Send Button — V1
 
 Status: implemented 2026-11-29 (1.2.21/29); automated JVM/lint/debug-build checks passed; on-device, OEM and visual verification pending.
-Module: `assistant-send-button` in [capability map](CAPABILITY-MAP-assistant-and-notification-ring.md).
+Module: `assistant-send-button` in [capability map](CAPABILITY-MAP.md).
 
 ## Objective
 

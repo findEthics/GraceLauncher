@@ -10,7 +10,7 @@ Status: implemented 2026-11-29 (1.2.21/29); **amended 2026-11-29 (notification s
 > - **Motion:** Breathing/Steady and the 2 s cycle apply to the icons only; the black cover never pulses. No frame loop with no icons, Steady or reduced motion.
 > - **Preview:** static, local, black, real eligible icons or labeled sample dots; stops when the page is not visible. System Back with Preview open closes only the preview (page stays); the next Back is normal.
 > - **Unchanged:** default off, existing two grants, eligibility/DND/summary/profile rules, event-driven revalidation (accepted limitation), RAM-only icon cache, no persistence of content.
-Module: `notification-camera-ring` in [capability map](CAPABILITY-MAP-assistant-and-notification-ring.md).
+Module: `notification-camera-ring` in [capability map](CAPABILITY-MAP.md).
 
 ## Objective
 
