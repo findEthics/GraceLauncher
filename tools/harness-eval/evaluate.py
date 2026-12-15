@@ -34,7 +34,7 @@ MANIFEST = HERE / "manifest.json"
 JDK21 = Path("/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home")
 SDK = Path.home() / "Library/Android/sdk"
 HOST_TEST = "com.galaxyrio.gracelauncher.assistant.eval.HostEvalTest"
-MODELS = {  # name -> (AssistantModel enum name, catalog filename); device runs only E4B (the only model on 5590)
+MODELS = {  # name -> (AssistantModel enum name, catalog filename)
     "gemma4-e4b": ("Gemma4E4B", "gemma-4-E4B-it.litertlm"),
     "gemma4-e2b": ("Gemma4", "gemma-4-E2B-it.litertlm"),
     "qwen3": ("Qwen3_1_7B", "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm"),
@@ -72,14 +72,19 @@ def parse_args(argv=None) -> argparse.Namespace:
         p.error("--tasks is dev-only")
     if a.device and a.device != "emulator-5590":
         p.error("only emulator-5590 is allowed")
-    if a.device and a.model != "gemma4-e4b":
-        p.error("the device runner only has Gemma4E4B")
     if a.device and a.harness != "current":
         p.error("the device runner only runs the current harness")
     if a.live_budget < 0:
         p.error("--live-budget must be >= 0")
     # The Gradle test JVM runs in app/, so every path handed to it must be absolute.
-    for k in ("worktree", "out", "replay_overlay", "judge_cache", "data_root", "manifest"):
+    for k in (
+        "worktree",
+        "out",
+        "replay_overlay",
+        "judge_cache",
+        "data_root",
+        "manifest",
+    ):
         if getattr(a, k):
             setattr(a, k, getattr(a, k).resolve())
     if a.device and a.live_budget:

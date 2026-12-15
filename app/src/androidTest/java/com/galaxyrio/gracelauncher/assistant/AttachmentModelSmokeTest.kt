@@ -33,6 +33,8 @@ class AttachmentModelSmokeTest {
     @Test
     fun scannedPdfAnswerUsesBundledOcrAndReportsPageOne() = runBlocking {
         assumeTrue("Opt-in live local-model inference", args.getString("attachmentModelSmoke") == "true")
+        val modelName = args.getString("model") ?: "Gemma4E4B"
+        val model = AssistantModel.valueOf(modelName)
         assertEquals("Dedicated model-matrix AVD required", "grace-model-matrix-api36", shell("getprop ro.boot.qemu.avd_name").trim())
         assertTrue("Scanned-PDF preparation requires Android 15+", Build.VERSION.SDK_INT >= 35)
         assertFalse("This smoke must use the production CPU backend", AssistantController.hasHardwareGpu(
@@ -44,10 +46,10 @@ class AttachmentModelSmokeTest {
         var scanFile: File? = null
         try {
             assertTrue("Assistant must already be enabled; the smoke does not change settings", controller.enabled)
-            assertEquals("Gemma4E4B must already be selected; the smoke never switches models",
-                AssistantModel.Gemma4E4B, controller.selected)
-            assertTrue("Gemma4E4B must already be ready; the smoke never downloads a model",
-                controller.ready(AssistantModel.Gemma4E4B))
+            assertEquals("$model must already be selected; the smoke never switches models",
+                model, controller.selected)
+            assertTrue("$model must already be ready; the smoke never downloads a model",
+                controller.ready(model))
 
             val pdf = File.createTempFile("attachment-model-smoke-", ".pdf", context.cacheDir)
             scanFile = pdf

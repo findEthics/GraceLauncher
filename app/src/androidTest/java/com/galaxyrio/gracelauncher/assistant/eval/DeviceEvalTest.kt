@@ -23,7 +23,7 @@ import org.junit.Test
 /**
  * Opt-in device runner (`-e harnessEval true`), replay-only: tasks, fixtures and replay are pushed by `evaluate.py --device`
  * into the app's external files dir (`-e evalDir`); traces and `run.json` are written to `-e evalOut` (same area) and pulled.
- * Builds its own E4B engine from the already-installed model: no app preferences, Room, Notes, Health state or model selection
+ * Builds its own engine from the already-installed model: no app preferences, Room, Notes, Health state or model selection
  * is read or written. Attachments are materialized as real files and prepared by the production pipeline.
  */
 class DeviceEvalTest {
@@ -37,9 +37,10 @@ class DeviceEvalTest {
         val root = requireNotNull(context.getExternalFilesDir(null))
         val dir = File(root, requireNotNull(args.getString("evalDir")) { "evalDir is required" })
         val out = File(root, requireNotNull(args.getString("evalOut")) { "evalOut is required" }).apply { deleteRecursively(); mkdirs() }
-        val model = AssistantModel.Gemma4E4B
+        val modelName = args.getString("model") ?: "Gemma4E4B"
+        val model = AssistantModel.valueOf(modelName)
         val files = ModelFiles(context)
-        assertTrue("Gemma4E4B must already be installed and verified; the eval never downloads or switches models", files.ready(model))
+        assertTrue("$model must already be installed and verified; the eval never downloads or switches models", files.ready(model))
         val tasks = EvalTasks.parse(File(dir, "tasks.jsonl").readLines())
         val replay = ReplayStore(
             frozen = File(dir, "replay").takeIf { it.isDirectory }?.let(ReplayFiles::load) ?: ReplayLayer(),

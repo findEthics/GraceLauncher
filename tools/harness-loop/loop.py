@@ -34,6 +34,7 @@ REPO = HERE.parents[1]
 EVAL = REPO / "tools/harness-eval"
 sys.path.insert(0, str(EVAL))
 import device as eval_device  # noqa: E402
+from evaluate import MODELS  # noqa: E402
 import judge  # noqa: E402
 import schema  # noqa: E402
 import scorer  # noqa: E402
@@ -460,7 +461,12 @@ def gate_eval(metrics: dict | None, cfg: dict) -> dict[str, list[str]]:
 
 def judge_calls(*cache_dirs: Path) -> int:
     """Judge calls stored so far: canonical entries plus the re-samples kept beside each cache."""
-    return sum(len(list(d.glob("*.json"))) for c in cache_dirs for d in (c, judge.resample_dir(c)) if d.is_dir())
+    return sum(
+        len(list(d.glob("*.json")))
+        for c in cache_dirs
+        for d in (c, judge.resample_dir(c))
+        if d.is_dir()
+    )
 
 
 def final_ledgers(run_dir: Path) -> list[Path]:
@@ -472,22 +478,50 @@ def final_ledgers(run_dir: Path) -> list[Path]:
 def ledger_used(run_dir: Path) -> int:
     """Credits spent by every candidate evaluation (including ledgers carried over from evaluation reruns) and by `final`."""
     c = run_dir / "candidates"
-    cand = sum(scorer.ledger_credits(p) for p in [*c.glob("*/eval*/ledger.jsonl"), *c.glob("*/ledger-carry.jsonl")] if "00-base" not in str(p))
+    cand = sum(
+        scorer.ledger_credits(p)
+        for p in [*c.glob("*/eval*/ledger.jsonl"), *c.glob("*/ledger-carry.jsonl")]
+    )
     return cand + sum(scorer.ledger_credits(p) for p in final_ledgers(run_dir))
 
 
-FINAL_MODELS = ("gemma4-e4b", "gemma4-e2b", "qwen3")  # `final`'s host order: E4B, then the transfer models
+FINAL_MODELS = (
+    "gemma4-e4b",
+    "gemma4-e2b",
+    "qwen3",
+)  # `final`'s host order: E4B, then the transfer models
 FINAL_PAID_RUNS = 5  # every host run except E4B base, whose searches are recorded
 FINAL_SEARCHES_PER_TURN = 2  # the app's per-reply search cap
 FINAL_EVAL_SECONDS = 6 * 3600 + 600  # a little above evaluate.py's own 6 h host timeout
 FINAL_STATUSES = ("final_running", "final_complete")
-DEVICE_STEPS = ("device-precheck", "device-e4b-base", "device-e4b-frontier", "device-frontier-tests", "device-base-reinstall")
+DEVICE_STEPS = (
+    "device-precheck",
+    "device-e4b-base",
+    "device-e4b-frontier",
+    "device-frontier-tests",
+    "device-base-reinstall",
+)
 FINAL_DEVICE_TEST_SECONDS = 4 * 3600  # per device regression test
 # (suite, class, opt-in instrumentation args, report dir under the app's files/ or None)
 FINAL_DEVICE_TESTS = (
-    ("ModelMatrixTest", "com.galaxyrio.gracelauncher.assistant.ModelMatrixTest", {"modelMatrix": "true", "models": "Gemma4E4B"}, "model-matrix"),
-    ("AttachmentModelSmokeTest", "com.galaxyrio.gracelauncher.assistant.AttachmentModelSmokeTest", {"attachmentModelSmoke": "true"}, None),
-    ("MemoryQualityTest", "com.galaxyrio.gracelauncher.assistant.memory.MemoryQualityTest", {"memoryQuality": "true"}, "memory-quality"),
+    (
+        "ModelMatrixTest",
+        "com.galaxyrio.gracelauncher.assistant.ModelMatrixTest",
+        {"modelMatrix": "true", "models": "Gemma4E4B"},
+        "model-matrix",
+    ),
+    (
+        "AttachmentModelSmokeTest",
+        "com.galaxyrio.gracelauncher.assistant.AttachmentModelSmokeTest",
+        {"attachmentModelSmoke": "true"},
+        None,
+    ),
+    (
+        "MemoryQualityTest",
+        "com.galaxyrio.gracelauncher.assistant.memory.MemoryQualityTest",
+        {"memoryQuality": "true"},
+        "memory-quality",
+    ),
 )
 SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -507,7 +541,9 @@ def runner_failure(rc: int, metrics: dict | None) -> str | None:
         if infra and "replay miss" not in infra and not infra.startswith("judge:"):
             return f"{r['id']}: {infra}"[:200]
     rows = metrics.get("rows", [])
-    if rows and 2 * (hf := sum(1 for r in rows if r.get("harness_failure"))) >= len(rows):  # a broken engine, after C2's reruns
+    if rows and 2 * (hf := sum(1 for r in rows if r.get("harness_failure"))) >= len(
+        rows
+    ):  # a broken engine, after C2's reruns
         return f"{hf}/{len(rows)} rows are harness failures"
     return None
 
@@ -521,10 +557,18 @@ def tavily_estimate(tasks_path: Path) -> dict:
         if not line.strip():
             continue
         t = json.loads(line)
-        n = sum(1 for x in (t["turns"][:1] if t["source"] == "SOURCE_N" else t["turns"]) if x["source"] in ("WEB", "NEWS"))
+        n = sum(
+            1
+            for x in (t["turns"][:1] if t["source"] == "SOURCE_N" else t["turns"])
+            if x["source"] in ("WEB", "NEWS")
+        )
         tasks += bool(n)
         turns += n
-    return {"tasks": tasks, "turns": turns, "estimate": FINAL_SEARCHES_PER_TURN * turns * FINAL_PAID_RUNS}
+    return {
+        "tasks": tasks,
+        "turns": turns,
+        "estimate": FINAL_SEARCHES_PER_TURN * turns * FINAL_PAID_RUNS,
+    }
 
 
 # ---- backends: real and stub ------------------------------------------------------------------------------------------
@@ -568,9 +612,19 @@ class Backend:
         return env
 
     def delete_sessions(self, events_text: str, cwd: Path, env: dict) -> None:
-        sids = {json.loads(l).get("sessionID") for l in events_text.splitlines() if l.startswith("{")} - {None}
+        sids = {
+            json.loads(l).get("sessionID")
+            for l in events_text.splitlines()
+            if l.startswith("{")
+        } - {None}
         for sid in sids:
-            subprocess.run(["opencode", "session", "delete", sid, "--standalone"], cwd=cwd, env=env, capture_output=True, timeout=60)
+            subprocess.run(
+                ["opencode", "session", "delete", sid, "--standalone"],
+                cwd=cwd,
+                env=env,
+                capture_output=True,
+                timeout=60,
+            )
 
     def propose(
         self, worktree: Path, cand: Path, n: int, prompt: str, timeout: float
@@ -681,7 +735,11 @@ class Backend:
             "--replay-overlay",
             str(self.run_dir / "overlay"),
         ]
-        cmd += ["--device", device] if device else ["--backend", backend or self.cfg["backend"]]
+        cmd += (
+            ["--device", device]
+            if device
+            else ["--backend", backend or self.cfg["backend"]]
+        )
         if live > 0:
             cmd += ["--live-budget", str(live)]
         out.mkdir(parents=True, exist_ok=True)
@@ -689,7 +747,11 @@ class Backend:
 
     # -- emulator-5590 seam for `final`'s device steps (only install -r / install -t -r, never uninstall or clear) --
     def _adb(self, *args: str, timeout: int = 600) -> tuple[int, bytes, bytes]:
-        r = subprocess.run(["adb", "-s", eval_device.SERIAL, *args], capture_output=True, timeout=timeout)
+        r = subprocess.run(
+            ["adb", "-s", eval_device.SERIAL, *args],
+            capture_output=True,
+            timeout=timeout,
+        )
         return r.returncode, r.stdout, r.stderr
 
     def device_state(self) -> str:
@@ -702,13 +764,29 @@ class Backend:
     def device_build(self, worktree: Path) -> None:
         from evaluate import gradle_env
 
-        eval_device.build(worktree, gradle_env(None))  # the key, if any, comes only from the worktree's .env
+        eval_device.build(
+            worktree, gradle_env(None)
+        )  # the key, if any, comes only from the worktree's .env
 
     def device_install(self, worktree: Path) -> None:
-        eval_device.install(worktree)  # certificate check, then install -r / install -t -r
+        eval_device.install(
+            worktree
+        )  # certificate check, then install -r / install -t -r
 
-    def instrument(self, test_class: str, args: dict, timeout: float) -> tuple[int, str]:
-        cmd = ["shell", "am", "instrument", "-w", *[x for k, v in args.items() for x in ("-e", k, v)], "-e", "class", test_class, eval_device.RUNNER]
+    def instrument(
+        self, test_class: str, args: dict, timeout: float
+    ) -> tuple[int, str]:
+        cmd = [
+            "shell",
+            "am",
+            "instrument",
+            "-w",
+            *[x for k, v in args.items() for x in ("-e", k, v)],
+            "-e",
+            "class",
+            test_class,
+            eval_device.RUNNER,
+        ]
         try:
             rc, out, err = self._adb(*cmd, timeout=int(timeout))
         except subprocess.TimeoutExpired:
@@ -716,20 +794,31 @@ class Backend:
         return rc, (out + err).decode(errors="replace")
 
     def run_as_ls(self, rel: str) -> list[str]:
-        rc, out, _ = self._adb("exec-out", "run-as", eval_device.PKG, "ls", "-1", rel, timeout=60)
+        rc, out, _ = self._adb(
+            "exec-out", "run-as", eval_device.PKG, "ls", "-1", rel, timeout=60
+        )
         return out.decode(errors="replace").split() if rc == 0 else []
 
     def run_as_cat(self, rel: str) -> bytes | None:
-        rc, out, _ = self._adb("exec-out", "run-as", eval_device.PKG, "cat", rel, timeout=300)
+        rc, out, _ = self._adb(
+            "exec-out", "run-as", eval_device.PKG, "cat", rel, timeout=300
+        )
         return out if rc == 0 else None
 
     def installed_apk_sha256(self) -> str:
         rc, out, _ = self._adb("shell", "pm", "path", eval_device.PKG, timeout=60)
-        paths = [l.strip()[len("package:"):] for l in out.decode(errors="replace").splitlines() if l.strip().startswith("package:")]
+        paths = [
+            l.strip()[len("package:") :]
+            for l in out.decode(errors="replace").splitlines()
+            if l.strip().startswith("package:")
+        ]
         base = next((x for x in paths if x.endswith("/base.apk")), None)
         if rc or not base:
             raise RuntimeError("pm path gave no base.apk")
-        p = subprocess.Popen(["adb", "-s", eval_device.SERIAL, "exec-out", "cat", base], stdout=subprocess.PIPE)
+        p = subprocess.Popen(
+            ["adb", "-s", eval_device.SERIAL, "exec-out", "cat", base],
+            stdout=subprocess.PIPE,
+        )
         h = hashlib.sha256()
         while chunk := p.stdout.read(1 << 20):
             h.update(chunk)
@@ -747,12 +836,26 @@ class StubBackend(Backend):
         f = worktree / ALLOWLIST[0]
         f.write_text(f.read_text() + f"\n// stub mechanism {n}\n")
         t = worktree / self.TESTDIR / f"StubMechanism{n}Test.kt"
-        t.write_text(f"package com.galaxyrio.gracelauncher.assistant\n\nimport org.junit.Test\n\nclass StubMechanism{n}Test {{\n    @Test fun stub() {{}}\n}}\n")
+        t.write_text(
+            f"package com.galaxyrio.gracelauncher.assistant\n\nimport org.junit.Test\n\nclass StubMechanism{n}Test {{\n    @Test fun stub() {{}}\n}}\n"
+        )
         ids = sorted(r["id"] for r in self.base_rows())[:12]
         (worktree / ".harness").mkdir(exist_ok=True)
-        write_json(worktree / ".harness/pending_eval.json", {"iteration": n, "name": f"stub-{n}", "hypothesis": "dry run", "changes": "none",
-                                                             "fix_tasks": ids[:6], "regression_tasks": ids[6:12], "observed": "none"})
-        (cand / "proposer-events.jsonl").write_text(json.dumps({"type": "text", "part": {"text": "stub"}}) + "\n")
+        write_json(
+            worktree / ".harness/pending_eval.json",
+            {
+                "iteration": n,
+                "name": f"stub-{n}",
+                "hypothesis": "dry run",
+                "changes": "none",
+                "fix_tasks": ids[:6],
+                "regression_tasks": ids[6:12],
+                "observed": "none",
+            },
+        )
+        (cand / "proposer-events.jsonl").write_text(
+            json.dumps({"type": "text", "part": {"text": "stub"}}) + "\n"
+        )
         return {"rc": 0, "timed_out": False, "auth_failed": False, "errors": []}
 
     def base_rows(self) -> list[dict]:
@@ -788,19 +891,48 @@ class StubBackend(Backend):
     def installed_apk_sha256(self):
         return self.installed or ""
 
-    def evaluate(self, worktree, out, live, timeout, split="dev", model=None, backend=None, judge_cache=None, device=None):
+    def evaluate(
+        self,
+        worktree,
+        out,
+        live,
+        timeout,
+        split="dev",
+        model=None,
+        backend=None,
+        judge_cache=None,
+        device=None,
+    ):
         m = read_json(self.run_dir / "candidates/00-base/eval/metrics.json")
         if split == "heldout":  # `final` dry run: the base rows as a valid run
             out.mkdir(parents=True, exist_ok=True)
-            m.update(valid=True, invalid_reasons=[], run={"model": model, "backend": backend, "device": device}, **scorer.aggregate(m["rows"], 0))
+            m.update(
+                valid=True,
+                invalid_reasons=[],
+                run={"model": model, "backend": backend, "device": device},
+                **scorer.aggregate(m["rows"], 0),
+            )
             write_json(out / "metrics.json", m)
             return 0
-        n = max(int(x) for x in re.findall(r"StubMechanism(\d+)Test", " ".join(p.name for p in (worktree / self.TESTDIR).glob("StubMechanism*Test.kt"))))
-        budget = {1: 4, 3: 8}.get(n, 0)  # rounds 1 and 3 repair failing rows; round 2 repeats the base
+        n = max(
+            int(x)
+            for x in re.findall(
+                r"StubMechanism(\d+)Test",
+                " ".join(
+                    p.name
+                    for p in (worktree / self.TESTDIR).glob("StubMechanism*Test.kt")
+                ),
+            )
+        )
+        budget = {1: 4, 3: 8}.get(
+            n, 0
+        )  # rounds 1 and 3 repair failing rows; round 2 repeats the base
         for r in m["rows"]:
             if budget and not r.get("all_pass") and r.get("infra") is None:
                 r["passed"], r["all_pass"], budget = r["total"], True, budget - 1
-                r["criteria"] = {k: (True if v is False else v) for k, v in r["criteria"].items()}
+                r["criteria"] = {
+                    k: (True if v is False else v) for k, v in r["criteria"].items()
+                }
         out.mkdir(parents=True, exist_ok=True)
         m.update(valid=True, invalid_reasons=[], **scorer.aggregate(m["rows"], 0))
         write_json(out / "metrics.json", m)
@@ -844,7 +976,14 @@ class Loop:
         snap["data/models"] = tree_digest(d / "models", light=True)
         snap["run/overlay"] = tree_digest(self.run_dir / "overlay")
         c = self.run_dir / "candidates"
-        snap["run/ledgers"] = sha(b"".join(p.read_bytes() for p in sorted([*c.glob("*/eval*/ledger.jsonl"), *c.glob("*/ledger-carry.jsonl")])))
+        snap["run/ledgers"] = sha(
+            b"".join(
+                p.read_bytes()
+                for p in sorted(
+                    [*c.glob("*/eval*/ledger.jsonl"), *c.glob("*/ledger-carry.jsonl")]
+                )
+            )
+        )
         snap["run/proposer-prompt.md"] = tree_digest(
             self.run_dir / "proposer-prompt.md"
         )
@@ -1021,10 +1160,17 @@ class Loop:
         git(self.worktree, "add", "-A")
         cur["inc_tree"] = git(self.worktree, "write-tree").stdout.strip()
         (self.worktree / ".harness").mkdir()
-        write_json(self.worktree / ".harness/context.json", {
-            "iteration": cur["n"], "history": str(self.run_dir / "history.md"), "incumbent_eval": str(self.run_dir / inc["eval"]),
-            "dev_dir": str(self.data / "dev"), "replay_overlay": str(self.run_dir / "overlay"), "pending_eval": ".harness/pending_eval.json",
-        })
+        write_json(
+            self.worktree / ".harness/context.json",
+            {
+                "iteration": cur["n"],
+                "history": str(self.run_dir / "history.md"),
+                "incumbent_eval": str(self.run_dir / inc["eval"]),
+                "dev_dir": str(self.data / "dev"),
+                "replay_overlay": str(self.run_dir / "overlay"),
+                "pending_eval": ".harness/pending_eval.json",
+            },
+        )
 
     def step_reset(self, cur) -> None:
         self.prepare(cur)
@@ -1036,7 +1182,9 @@ class Loop:
         result = None
         for attempt in range(caps["retries"] + 1):
             if attempt or cur.get("resumed_propose"):
-                self.prepare(cur)  # a retry or a resume restarts from a clean base + incumbent
+                self.prepare(
+                    cur
+                )  # a retry or a resume restarts from a clean base + incumbent
             self.lock_protected()
             try:
                 result = self.backend.propose(
@@ -1174,7 +1322,9 @@ class Loop:
         while tried <= caps["retries"]:
             remaining = max(0, caps["tavily_credits"] - ledger_used(self.run_dir))
             out = cand / ("eval" if tried == 0 else f"eval-retry{tried}")
-            if (out / "ledger.jsonl").is_file():  # a rerun must not forget credits already spent
+            if (
+                out / "ledger.jsonl"
+            ).is_file():  # a rerun must not forget credits already spent
                 with open(cand / "ledger-carry.jsonl", "a") as f:
                     f.write((out / "ledger.jsonl").read_text())
             shutil.rmtree(out, ignore_errors=True)
@@ -1486,6 +1636,7 @@ class Loop:
         s = self.state
         return {
             "run": self.id,
+            "target_model": self.cfg["models"]["search"],
             "status": s.get("status"),
             "stop_reason": s.get("stop_reason"),
             "current": s.get("current"),
@@ -1510,12 +1661,19 @@ class Loop:
             "tavily_used": ledger_used(self.run_dir),
             "tavily_cap": self.cfg["caps"]["tavily_credits"],
             "judge_calls": sum(r["judge_calls"] for r in s.get("iterations", [])),
-            "final": {n: (r.get("backend"), r.get("valid")) for n, r in s["final"]["steps"].items()} if s.get("final") else None,
+            "final": {
+                n: (r.get("backend"), r.get("valid"))
+                for n, r in s["final"]["steps"].items()
+            }
+            if s.get("final")
+            else None,
         }
 
     def refuse_during_final(self) -> None:
         if self.state.get("status") in FINAL_STATUSES:
-            raise SystemExit(f"run is in `final` ({self.state['status']}): use only `final` and `status`")
+            raise SystemExit(
+                f"run is in `final` ({self.state['status']}): use only `final` and `status`"
+            )
 
     # -- final (T15): base vs frontier on the held-out split --
     def final_worktree(self, kind: str) -> Path:
@@ -1530,24 +1688,36 @@ class Loop:
         with tempfile.TemporaryDirectory() as tmp:
             env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
             for args in (["read-tree", base], *steps, ["write-tree"]):
-                r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
+                r = subprocess.run(
+                    ["git", *args], cwd=cwd, env=env, capture_output=True, text=True
+                )
                 if r.returncode:
-                    raise RuntimeError(f"git {args[0]} failed: {r.stderr.strip()[:200]}")
+                    raise RuntimeError(
+                        f"git {args[0]} failed: {r.stderr.strip()[:200]}"
+                    )
             return r.stdout.strip()
 
     def final_prepare_worktrees(self) -> None:
         """Two fresh detached sibling worktrees: base, and base + the last frontier entry's patch (applied and checked). An existing one
         is reused only if its HEAD is the base and its tree (tracked + untracked, ignored build outputs aside) equals base + patch (base:
         base); otherwise the run stops. Kept at the end for D9a2."""
-        fin, base, patch = self.state["final"], self.cfg["base"], self.final_patch_file()
+        fin, base, patch = (
+            self.state["final"],
+            self.cfg["base"],
+            self.final_patch_file(),
+        )
         want = {
             "base": self.scratch_tree(self.repo, base),
-            "frontier": self.scratch_tree(self.repo, base, ["apply", "--cached", "--binary", str(patch)]),
+            "frontier": self.scratch_tree(
+                self.repo, base, ["apply", "--cached", "--binary", str(patch)]
+            ),
         }
         for kind in ("base", "frontier"):
             wt = self.final_worktree(kind).resolve()
             if wt in (self.repo.resolve(), self.worktree.resolve()):
-                self.final_stop(f"final worktree {wt} would be the main checkout or the loop worktree")
+                self.final_stop(
+                    f"final worktree {wt} would be the main checkout or the loop worktree"
+                )
             if not wt.exists():
                 try:
                     git(self.repo, "worktree", "add", "--detach", str(wt), base)
@@ -1561,7 +1731,9 @@ class Loop:
             if git(wt, "rev-parse", "HEAD").stdout.strip() != base:
                 self.final_stop(f"{wt}: HEAD is not the run's base {base[:12]}")
             if self.scratch_tree(wt, base, ["add", "-A"]) != want[kind]:
-                self.final_stop(f"{wt}: content differs from {'base + the frontier patch' if kind == 'frontier' else 'the base'}")
+                self.final_stop(
+                    f"{wt}: content differs from {'base + the frontier patch' if kind == 'frontier' else 'the base'}"
+                )
             fin["worktrees"][kind] = str(wt)
         self.save()
 
@@ -1574,40 +1746,68 @@ class Loop:
     def final_steps(self) -> list[tuple[str, Callable[[], dict | None]]]:
         """The ordered steps; a step returns its result dict (saved in state["final"]["steps"]). Host runs, then the emulator-5590 steps
         (precheck, held-out base and frontier, the frontier build's regression tests, base reinstall + hash check), then the summary."""
-        host = [(f"host-{m}-{k}", lambda m=m, k=k: self.step_final_host(m, k)) for m in FINAL_MODELS for k in ("base", "frontier")]
-        dev = [("device-precheck", self.step_final_device_precheck),
-               ("device-e4b-base", lambda: self.step_final_device_eval("base")), ("device-e4b-frontier", lambda: self.step_final_device_eval("frontier")),
-               ("device-frontier-tests", self.step_final_device_tests), ("device-base-reinstall", self.step_final_base_reinstall)]
+        host = [
+            (f"host-{m}-{k}", lambda m=m, k=k: self.step_final_host(m, k))
+            for m in FINAL_MODELS
+            for k in ("base", "frontier")
+        ]
+        dev = [
+            ("device-precheck", self.step_final_device_precheck),
+            ("device-e4b-base", lambda: self.step_final_device_eval("base")),
+            ("device-e4b-frontier", lambda: self.step_final_device_eval("frontier")),
+            ("device-frontier-tests", self.step_final_device_tests),
+            ("device-base-reinstall", self.step_final_base_reinstall),
+        ]
         return [*host, *dev, ("summary", self.step_final_summary)]
 
     def final_done(self, name: str) -> bool:
         fin = self.state["final"]
         r = fin["steps"].get(name)
         if r is not None and name == "device-base-reinstall":
-            return not fin.get("device_dirty")  # done only while the base build is what is installed
+            return not fin.get(
+                "device_dirty"
+            )  # done only while the base build is what is installed
         if r is not None and name == "device-precheck":
-            return self.device_checked or all(self.final_done(n) for n in DEVICE_STEPS[1:])  # rechecked once per invocation that has device work
+            return self.device_checked or all(
+                self.final_done(n) for n in DEVICE_STEPS[1:]
+            )  # rechecked once per invocation that has device work
         # a host result from a backend the model has since left (GPU failed) is stale: it reruns on the new backend
-        return r is not None and r.get("backend") in (None, fin["backend"].get(r.get("model"), self.cfg["backend"]))
+        return r is not None and r.get("backend") in (
+            None,
+            fin["backend"].get(r.get("model"), self.cfg["backend"]),
+        )
 
     def final_credits(self, name: str) -> int:
         f = self.run_dir / "final"
-        return scorer.ledger_credits(f / name / "ledger.jsonl") + sum(scorer.ledger_credits(c) for c in f.glob(f"ledger-carry-{name}-*.jsonl"))
+        return scorer.ledger_credits(f / name / "ledger.jsonl") + sum(
+            scorer.ledger_credits(c) for c in f.glob(f"ledger-carry-{name}-*.jsonl")
+        )
 
-    def final_run_host(self, model: str, kind: str, backend: str | None, device: str | None = None) -> dict:
+    def final_run_host(
+        self, model: str, kind: str, backend: str | None, device: str | None = None
+    ) -> dict:
         """One held-out evaluation of the base or frontier worktree: on the host, or (device) on that emulator, replay-only."""
         fin = self.state["final"]
         name = f"device-e4b-{kind}" if device else f"host-{model}-{kind}"
         out, f = self.run_dir / "final" / name, self.run_dir / "final"
-        if (out / "ledger.jsonl").is_file():  # an earlier attempt's credits stay counted; the move is atomic, so a crash cannot double them
+        if (
+            out / "ledger.jsonl"
+        ).is_file():  # an earlier attempt's credits stay counted; the move is atomic, so a crash cannot double them
             k = len(list(f.glob(f"ledger-carry-{name}-*.jsonl")))
             os.replace(out / "ledger.jsonl", f / f"ledger-carry-{name}-{k}.jsonl")
         shutil.rmtree(out, ignore_errors=True)
         live = 0 if device else max(0, fin["budget"]["cap"] - ledger_used(self.run_dir))
         t0 = time.time()
         rc = self.backend.evaluate(
-            Path(fin["worktrees"][kind]), out, live, FINAL_EVAL_SECONDS, split="heldout", model=model, backend=backend,
-            judge_cache=self.data / "heldout/judge-cache", **({"device": device} if device else {}),
+            Path(fin["worktrees"][kind]),
+            out,
+            live,
+            FINAL_EVAL_SECONDS,
+            split="heldout",
+            model=model,
+            backend=backend,
+            judge_cache=self.data / "heldout/judge-cache",
+            **({"device": device} if device else {}),
         )
         metrics = read_json(out / "metrics.json")
         return {
@@ -1619,7 +1819,9 @@ class Loop:
             "rc": rc,
             "live_budget": live,
             "valid": bool(metrics and metrics.get("valid")),
-            "invalid_reasons": (metrics or {}).get("invalid_reasons", ["no metrics.json"]),
+            "invalid_reasons": (metrics or {}).get(
+                "invalid_reasons", ["no metrics.json"]
+            ),
             "runner_failure": runner_failure(rc, metrics),
             "credits": self.final_credits(name),
             "wall_seconds": round(time.time() - t0, 1),
@@ -1630,20 +1832,46 @@ class Loop:
         name = f"host-{model}-{kind}"
         backend = fin["backend"].get(model, self.cfg["backend"])
         res = self.final_run_host(model, kind, backend)
-        if res["runner_failure"] and backend != "cpu":  # plan: a model that fails on GPU runs its base and frontier on CPU
+        if (
+            res["runner_failure"] and backend != "cpu"
+        ):  # plan: a model that fails on GPU runs its base and frontier on CPU
             out = self.run_dir / res["out"]
-            log = "\n".join(f"== {n} ==\n{(out / n).read_text(errors='replace')[-4000:]}" for n in ("evaluate.log", "runner.log") if (out / n).is_file())
+            log = "\n".join(
+                f"== {n} ==\n{(out / n).read_text(errors='replace')[-4000:]}"
+                for n in ("evaluate.log", "runner.log")
+                if (out / n).is_file()
+            )
             (self.run_dir / "final" / f"{name}-{backend}-failed.log").write_text(log)
-            fin["gpu_failures"].append({"step": name, "model": model, "backend": backend, "reason": res["runner_failure"], "wall_seconds": res["wall_seconds"]})
+            fin["gpu_failures"].append(
+                {
+                    "step": name,
+                    "model": model,
+                    "backend": backend,
+                    "reason": res["runner_failure"],
+                    "wall_seconds": res["wall_seconds"],
+                }
+            )
             fin["backend"][model] = "cpu"
             self.save()
-            print(json.dumps({"step": name, "runner_failure": res["runner_failure"], "model": model, "rerun_backend": "cpu"}), flush=True)
+            print(
+                json.dumps(
+                    {
+                        "step": name,
+                        "runner_failure": res["runner_failure"],
+                        "model": model,
+                        "rerun_backend": "cpu",
+                    }
+                ),
+                flush=True,
+            )
             return None  # the step loop reruns this model's base, then its frontier, on CPU
         return res
 
     # -- final: emulator-5590 steps --
     device_checked = False
-    worktrees_ok = False  # recovery builds from the final worktrees only after they were validated
+    worktrees_ok = (
+        False  # recovery builds from the final worktrees only after they were validated
+    )
     reinstall_tried = False
 
     def final_remove_env(self) -> None:
@@ -1656,7 +1884,9 @@ class Loop:
         """The main checkout's .env sits in the worktree root only while the body (the keyed build) runs. Copied as bytes, never read."""
         src = self.repo / ".env"
         if not src.is_file():
-            self.final_stop(f"the main checkout has no .env: cannot build the keyed APK for {wt.name}")
+            self.final_stop(
+                f"the main checkout has no .env: cannot build the keyed APK for {wt.name}"
+            )
         try:
             shutil.copyfile(src, wt / ".env")
             yield
@@ -1674,7 +1904,9 @@ class Loop:
             with self.keyed_env(wt):
                 self.backend.device_build(wt)
         except (subprocess.SubprocessError, RuntimeError, OSError) as e:
-            self.final_stop(f"{kind} build with the keyed .env failed: {type(e).__name__}: {str(e)[:200]}")
+            self.final_stop(
+                f"{kind} build with the keyed .env failed: {type(e).__name__}: {str(e)[:200]}"
+            )
         return wt
 
     def final_install(self, wt: Path) -> None:
@@ -1682,27 +1914,47 @@ class Loop:
         try:
             self.backend.device_install(wt)
         except (subprocess.SubprocessError, RuntimeError, OSError) as e:
-            self.final_stop(f"installing {wt.name} on {eval_device.SERIAL} failed: {type(e).__name__}: {str(e)[:200]}")
+            self.final_stop(
+                f"installing {wt.name} on {eval_device.SERIAL} failed: {type(e).__name__}: {str(e)[:200]}"
+            )
 
     def step_final_device_precheck(self) -> dict:
         state = self.backend.device_state()
         if state != "device":
-            self.final_stop(f"{eval_device.SERIAL} is not available (adb get-state: {state or 'empty'}); start it, then rerun the same `final` command")
+            self.final_stop(
+                f"{eval_device.SERIAL} is not available (adb get-state: {state or 'empty'}); start it, then rerun the same `final` command"
+            )
         self.device_checked = True
         return {"state": state, "wall_seconds": 0.0}
 
     def step_final_device_eval(self, kind: str) -> dict:
         self.final_dirty()  # evaluate.py --device builds (empty key: no .env in the worktree) and installs this worktree
-        return self.final_run_host("gemma4-e4b", kind, None, device=eval_device.SERIAL)
+        return self.final_run_host(
+            self.cfg["models"]["search"], kind, None, device=eval_device.SERIAL
+        )
 
     @staticmethod
     def test_passed(rc: int, out: str) -> bool:
-        return rc == 0 and re.search(r"^OK \(\d+ tests?\)", out, re.M) is not None and "FAILURES!!!" not in out and "INSTRUMENTATION_FAILED" not in out
+        return (
+            rc == 0
+            and re.search(r"^OK \(\d+ tests?\)", out, re.M) is not None
+            and "FAILURES!!!" not in out
+            and "INSTRUMENTATION_FAILED" not in out
+        )
 
     @staticmethod
     def key_line(out: str) -> str:
         ls = [l.strip() for l in out.splitlines() if l.strip()]
-        pick = next((l for l in ls if l.startswith(("OK (", "FAILURES!!!", "Tests run:")) or "INSTRUMENTATION_" in l or "Process crashed" in l), ls[-1] if ls else "no output")
+        pick = next(
+            (
+                l
+                for l in ls
+                if l.startswith(("OK (", "FAILURES!!!", "Tests run:"))
+                or "INSTRUMENTATION_" in l
+                or "Process crashed" in l
+            ),
+            ls[-1] if ls else "no output",
+        )
         return pick[:200]
 
     def pull_reports(self, sub: str, before: set[str], dest: Path) -> list[str]:
@@ -1712,7 +1964,11 @@ class Loop:
             if not SAFE_NAME.fullmatch(d):
                 continue
             for f in self.backend.run_as_ls(f"files/{sub}/{d}"):
-                data = self.backend.run_as_cat(f"files/{sub}/{d}/{f}") if SAFE_NAME.fullmatch(f) else None
+                data = (
+                    self.backend.run_as_cat(f"files/{sub}/{d}/{f}")
+                    if SAFE_NAME.fullmatch(f)
+                    else None
+                )
                 if data is not None:
                     (dest / sub / d).mkdir(parents=True, exist_ok=True)
                     (dest / sub / d / f).write_bytes(data)
@@ -1727,12 +1983,21 @@ class Loop:
         dest.mkdir(parents=True, exist_ok=True)
         tests = {}
         for suite, cls, args, sub in FINAL_DEVICE_TESTS:
+            if self.cfg["models"]["search"] != "gemma4-e4b":
+                key = "models" if suite == "ModelMatrixTest" else "model"
+                args = {**args, key: MODELS[self.cfg["models"]["search"]][0]}
             before = set(self.backend.run_as_ls(f"files/{sub}")) if sub else set()
             t1 = time.time()
             rc, out = self.backend.instrument(cls, args, FINAL_DEVICE_TEST_SECONDS)
             (dest / f"{suite}.txt").write_text(out)
-            tests[suite] = {"passed": self.test_passed(rc, out), "rc": rc, "key_line": self.key_line(out), "output": str((dest / f"{suite}.txt").relative_to(self.run_dir)),
-                            "reports": self.pull_reports(sub, before, dest) if sub else [], "wall_seconds": round(time.time() - t1, 1)}
+            tests[suite] = {
+                "passed": self.test_passed(rc, out),
+                "rc": rc,
+                "key_line": self.key_line(out),
+                "output": str((dest / f"{suite}.txt").relative_to(self.run_dir)),
+                "reports": self.pull_reports(sub, before, dest) if sub else [],
+                "wall_seconds": round(time.time() - t1, 1),
+            }
         return {"tests": tests, "wall_seconds": round(time.time() - t0, 1)}
 
     def step_final_base_reinstall(self) -> dict:
@@ -1746,10 +2011,17 @@ class Loop:
             installed = self.backend.installed_apk_sha256()
         except (subprocess.SubprocessError, RuntimeError, OSError) as e:
             installed = f"unreadable: {str(e)[:100]}"
-        res = {"built_sha256": built, "installed_sha256": installed, "match": built == installed, "wall_seconds": round(time.time() - t0, 1)}
+        res = {
+            "built_sha256": built,
+            "installed_sha256": installed,
+            "match": built == installed,
+            "wall_seconds": round(time.time() - t0, 1),
+        }
         if not res["match"]:
             fin["base_reinstall_mismatch"] = res
-            self.final_stop(f"base reinstall hash mismatch: built {built} != installed {installed}")
+            self.final_stop(
+                f"base reinstall hash mismatch: built {built} != installed {installed}"
+            )
         fin["device_dirty"] = False
         return res
 
@@ -1764,10 +2036,21 @@ class Loop:
                 raise RuntimeError(f"{eval_device.SERIAL} is not available")
             fin["steps"]["device-base-reinstall"] = self.step_final_base_reinstall()
             self.save()
-            print(json.dumps({"step": "device-base-reinstall", "after": "failure", "match": fin["steps"]["device-base-reinstall"]["match"]}), flush=True)
+            print(
+                json.dumps(
+                    {
+                        "step": "device-base-reinstall",
+                        "after": "failure",
+                        "match": fin["steps"]["device-base-reinstall"]["match"],
+                    }
+                ),
+                flush=True,
+            )
         except Exception as e:  # recorded; the original failure still propagates
             fin["reinstall_error"] = f"{type(e).__name__}: {str(e)[:300]}"
-            fin["stop_reason"] = f"{orig}; base reinstall after the failure also failed: {fin['reinstall_error']}"
+            fin["stop_reason"] = (
+                f"{orig}; base reinstall after the failure also failed: {fin['reinstall_error']}"
+            )
             self.save()
             print("BASE REINSTALL FAILED:", fin["reinstall_error"], flush=True)
 
@@ -1779,7 +2062,9 @@ class Loop:
         if st.get("status") == "final_complete":
             raise SystemExit("final is already complete")
         if st.get("status") not in ("main_complete", "final_running"):
-            raise SystemExit(f"final starts only from main_complete (status {st.get('status')})")
+            raise SystemExit(
+                f"final starts only from main_complete (status {st.get('status')})"
+            )
         if sha((self.run_dir / "config.json").read_bytes()) != st["config_sha"]:
             raise SystemExit("config.json changed after init")
         entry = self.incumbent()
@@ -1791,15 +2076,40 @@ class Loop:
             est = tavily_estimate(self.data / "heldout/tasks.jsonl")
             remaining = self.cfg["caps"]["tavily_credits"] - used
             short = est["estimate"] > remaining
-            pre = {**est, "used": used, "remaining": remaining, "cap": self.cfg["caps"]["tavily_credits"]}
+            pre = {
+                **est,
+                "used": used,
+                "remaining": remaining,
+                "cap": self.cfg["caps"]["tavily_credits"],
+            }
             if short and not budget_note:
-                print(json.dumps({"precheck": "insufficient credits", **pre, "hint": "pass --budget-note \"<approval>\" to raise final's cap to used + estimate"}), flush=True)
+                print(
+                    json.dumps(
+                        {
+                            "precheck": "insufficient credits",
+                            **pre,
+                            "hint": 'pass --budget-note "<approval>" to raise final\'s cap to used + estimate',
+                        }
+                    ),
+                    flush=True,
+                )
                 return 2
             cap = used + est["estimate"] if short else pre["cap"]
             st["final"] = {
                 "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                "budget": {**pre, "cap": cap, "old_cap": pre["cap"], "raised": short, "note": budget_note},
-                "frontier": {"n": entry["n"], "name": entry["name"], "patch": entry["patch"], "patch_sha": patch_sha},
+                "budget": {
+                    **pre,
+                    "cap": cap,
+                    "old_cap": pre["cap"],
+                    "raised": short,
+                    "note": budget_note,
+                },
+                "frontier": {
+                    "n": entry["n"],
+                    "name": entry["name"],
+                    "patch": entry["patch"],
+                    "patch_sha": patch_sha,
+                },
                 "worktrees": {},
                 "backend": {},
                 "gpu_failures": [],
@@ -1807,22 +2117,52 @@ class Loop:
             }
             st["status"] = "final_running"
             self.save()
-            print(json.dumps({"precheck": "ok", **pre, "final_cap": cap, "raised": short}), flush=True)
-        elif st["final"]["frontier"]["patch_sha"] != patch_sha or st["final"]["frontier"]["n"] != entry["n"]:
+            print(
+                json.dumps(
+                    {"precheck": "ok", **pre, "final_cap": cap, "raised": short}
+                ),
+                flush=True,
+            )
+        elif (
+            st["final"]["frontier"]["patch_sha"] != patch_sha
+            or st["final"]["frontier"]["n"] != entry["n"]
+        ):
             raise SystemExit("the frontier changed since `final` started")
         try:
             self.final_remove_env()  # a leftover from a crashed keyed build
             try:
                 self.final_prepare_worktrees()
                 self.worktrees_ok = True
-                while pending := next(((n, f) for n, f in self.final_steps() if not self.final_done(n)), None):
+                while pending := next(
+                    ((n, f) for n, f in self.final_steps() if not self.final_done(n)),
+                    None,
+                ):
                     name, fn = pending
                     res = fn()
                     if res is None:
                         continue
                     st["final"]["steps"][name] = res
                     self.save()
-                    print(json.dumps({"step": name, **{k: res.get(k) for k in ("backend", "valid", "runner_failure", "credits", "wall_seconds", "path") if k in res}}), flush=True)
+                    print(
+                        json.dumps(
+                            {
+                                "step": name,
+                                **{
+                                    k: res.get(k)
+                                    for k in (
+                                        "backend",
+                                        "valid",
+                                        "runner_failure",
+                                        "credits",
+                                        "wall_seconds",
+                                        "path",
+                                    )
+                                    if k in res
+                                },
+                            }
+                        ),
+                        flush=True,
+                    )
                     self.hook(name)
             except BaseException:
                 self.final_remove_env()
@@ -1845,8 +2185,19 @@ class Loop:
 
     def mechanism(self, rec: dict) -> str:
         rep = self.run_dir / rec["dir"] / "report.md"
-        line = next((l for l in rep.read_text().splitlines() if l.startswith("- hypothesis: ")), "") if rep.is_file() else ""
-        text = line[len("- hypothesis: "):] or rec.get("hypothesis", "")
+        line = (
+            next(
+                (
+                    l
+                    for l in rep.read_text().splitlines()
+                    if l.startswith("- hypothesis: ")
+                ),
+                "",
+            )
+            if rep.is_file()
+            else ""
+        )
+        text = line[len("- hypothesis: ") :] or rec.get("hypothesis", "")
         return " ".join(text.split()).replace("|", "/")[:400]
 
     def final_metrics(self, res: dict) -> dict:
@@ -1855,41 +2206,86 @@ class Loop:
         agg = scorer.aggregate(rows) if rows else {}
         return {
             "objective": objective(rows, self.cfg["formula"]) if rows else None,
-            "pooled": agg.get("pooled"), "all_pass": agg.get("all_pass"), "tokens": agg.get("mean_weighted_tokens"),
-            "calls_mean": agg.get("mean_model_calls"), "calls_max": agg.get("max_model_calls"),
-            "tavily_live_calls": m.get("tavily_live_calls"), "infra": agg.get("infra_errors"),
+            "pooled": agg.get("pooled"),
+            "all_pass": agg.get("all_pass"),
+            "tokens": agg.get("mean_weighted_tokens"),
+            "calls_mean": agg.get("mean_model_calls"),
+            "calls_max": agg.get("max_model_calls"),
+            "tavily_live_calls": m.get("tavily_live_calls"),
+            "infra": agg.get("infra_errors"),
             "harness_failures": sum(1 for r in rows if r.get("harness_failure")),
-            "recovered": agg.get("recovered_runtime_errors"), "valid": res["valid"], "reasons": res["invalid_reasons"],
+            "recovered": agg.get("recovered_runtime_errors"),
+            "valid": res["valid"],
+            "reasons": res["invalid_reasons"],
         }
 
     def final_table(self, b: dict, f: dict) -> list[str]:
         n, mb, mf = self.num, self.final_metrics(b), self.final_metrics(f)
         L = ["| metric | base | frontier | delta |", "|---|---|---|---|"]
-        for key, label in (("objective", "objective score"), ("pooled", "pooled"), ("all_pass", "all-pass"), ("tokens", "mean weighted tokens"),
-                           ("calls_mean", "mean model calls"), ("calls_max", "max model calls"), ("tavily_live_calls", "Tavily live calls"),
-                           ("infra", "infra errors"), ("recovered", "recovered runtime errors"), ("harness_failures", "harness failures")):
+        for key, label in (
+            ("objective", "objective score"),
+            ("pooled", "pooled"),
+            ("all_pass", "all-pass"),
+            ("tokens", "mean weighted tokens"),
+            ("calls_mean", "mean model calls"),
+            ("calls_max", "max model calls"),
+            ("tavily_live_calls", "Tavily live calls"),
+            ("infra", "infra errors"),
+            ("recovered", "recovered runtime errors"),
+            ("harness_failures", "harness failures"),
+        ):
             d = None if mb[key] is None or mf[key] is None else mf[key] - mb[key]
             L.append(f"| {label} | {n(mb[key])} | {n(mf[key])} | {n(d)} |")
-        return L + [f"| valid | {mb['valid']} | {mf['valid']} | |", f"| invalid reasons | {mb['reasons']} | {mf['reasons']} | |",
-                    f"| backend | {b['backend'] or b.get('device')} | {f['backend'] or f.get('device')} | |", f"| wall seconds | {b['wall_seconds']} | {f['wall_seconds']} | |", ""]
+        return L + [
+            f"| valid | {mb['valid']} | {mf['valid']} | |",
+            f"| invalid reasons | {mb['reasons']} | {mf['reasons']} | |",
+            f"| backend | {b['backend'] or b.get('device')} | {f['backend'] or f.get('device')} | |",
+            f"| wall seconds | {b['wall_seconds']} | {f['wall_seconds']} | |",
+            "",
+        ]
 
     def final_device_sections(self) -> list[str]:
         steps = self.state["final"]["steps"]
         b, f = steps.get("device-e4b-base"), steps.get("device-e4b-frontier")
-        L = ["## Device (emulator-5590) held-out runs", "", "Gemma4E4B, replay-only (no `.env` in the worktrees: empty Tavily key), CPU engine; each run builds and installs its own worktree.", ""]
+        L = [
+            "## Device (emulator-5590) held-out runs",
+            "",
+            f"{MODELS[self.cfg['models']['search']][0]}, replay-only (no `.env` in the worktrees: empty Tavily key), CPU engine; each run builds and installs its own worktree.",
+            "",
+        ]
         L += self.final_table(b, f) if b and f else ["not run", ""]
-        L += ["## Regression suites (ModelMatrixTest, AttachmentModelSmokeTest, MemoryQualityTest)", "",
-              "Frontier build, keyed `.env` copied in only for its build and deleted right after. `ModelMatrixTest`'s live web calls use the app's embedded key and are outside the run ledger.", ""]
+        L += [
+            "## Regression suites (ModelMatrixTest, AttachmentModelSmokeTest, MemoryQualityTest)",
+            "",
+            "Frontier build, keyed `.env` copied in only for its build and deleted right after. `ModelMatrixTest`'s live web calls use the app's embedded key and are outside the run ledger.",
+            "",
+        ]
         t = steps.get("device-frontier-tests")
         if not t:
             L += ["not run", ""]
         for suite, r in (t or {}).get("tests", {}).items():
-            L += [f"- {suite}: {'PASS' if r['passed'] else 'FAIL'} (rc {r['rc']}, {r['wall_seconds']} s); `{r['key_line']}`; output `{r['output']}`; reports: " + (", ".join(f"`{x}`" for x in r["reports"]) or "none pulled (an opt-in test that was skipped also reports OK)")]
+            L += [
+                f"- {suite}: {'PASS' if r['passed'] else 'FAIL'} (rc {r['rc']}, {r['wall_seconds']} s); `{r['key_line']}`; output `{r['output']}`; reports: "
+                + (
+                    ", ".join(f"`{x}`" for x in r["reports"])
+                    or "none pulled (an opt-in test that was skipped also reports OK)"
+                )
+            ]
         L += ["", "## Base reinstall", ""]
         r = steps.get("device-base-reinstall")
-        L += [f"- built `app-debug.apk` SHA-256 `{r['built_sha256']}`", f"- installed `base.apk` SHA-256 `{r['installed_sha256']}`", f"- match: {r['match']}"] if r else ["not done"]
+        L += (
+            [
+                f"- built `app-debug.apk` SHA-256 `{r['built_sha256']}`",
+                f"- installed `base.apk` SHA-256 `{r['installed_sha256']}`",
+                f"- match: {r['match']}",
+            ]
+            if r
+            else ["not done"]
+        )
         if self.state["final"].get("reinstall_error"):
-            L.append(f"- error during a recovery reinstall: {self.state['final']['reinstall_error']}")
+            L.append(
+                f"- error during a recovery reinstall: {self.state['final']['reinstall_error']}"
+            )
         return L + [""]
 
     def step_final_summary(self) -> dict:
@@ -1897,39 +2293,130 @@ class Loop:
         cfg = self.cfg
         rep_dir = self.repo / "app/build/reports/harness-loop" / self.id
         rep_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(self.run_dir / fin["frontier"]["patch"], rep_dir / "frontier.patch")
+        shutil.copyfile(
+            self.run_dir / fin["frontier"]["patch"], rep_dir / "frontier.patch"
+        )
         entries = self.frontier()["entries"]
-        L = [f"# Harness loop {self.id}: final summary", "", f"Base `{cfg['base']}`; frontier: candidate {fin['frontier']['n']} (`{fin['frontier']['name']}`). Frontier patch: `frontier.patch` (cumulative vs base).", "",
-             "## Dev frontier curve", "", "| n | name | score | delta vs previous | delta vs base |", "|---|---|---|---|---|"]
+        L = [
+            f"# Harness loop {self.id}: final summary",
+            "",
+            f"Base `{cfg['base']}`; frontier: candidate {fin['frontier']['n']} (`{fin['frontier']['name']}`). Frontier patch: `frontier.patch` (cumulative vs base).",
+            "",
+            "## Dev frontier curve",
+            "",
+            "| n | name | score | delta vs previous | delta vs base |",
+            "|---|---|---|---|---|",
+        ]
         for i, e in enumerate(entries):
             d = e["score"] - entries[i - 1]["score"] if i else None
-            L.append(f"| {e['n']} | {e['name']} | {n(e['score'])} | {n(d)} | {n(e['score'] - entries[0]['score']) if i else 'n/a'} |")
-        L += ["", f"## Candidates (dev; min_delta {cfg['min_delta']})", "", "| n | name | mechanism | gates / reject reason | score | delta | promoted |", "|---|---|---|---|---|---|---|"]
+            L.append(
+                f"| {e['n']} | {e['name']} | {n(e['score'])} | {n(d)} | {n(e['score'] - entries[0]['score']) if i else 'n/a'} |"
+            )
+        L += [
+            "",
+            f"## Candidates (dev; min_delta {cfg['min_delta']})",
+            "",
+            "| n | name | mechanism | gates / reject reason | score | delta | promoted |",
+            "|---|---|---|---|---|---|---|",
+        ]
         for r in self.state["iterations"]:
-            gates = f"rejected at gate {r['reject']['gate']}: {r['reject']['problems'][0][:120]}" if r["reject"] else ", ".join(f"{g} ok" for g in sorted(r["gates"])) or "none"
-            L.append(f"| {r['n']} | {r['name']} | {self.mechanism(r)} | {gates.replace('|', '/')} | {n(r['score'])} | {n(r['delta'])} | {'yes' if r['promoted'] else 'no'} |")
+            gates = (
+                f"rejected at gate {r['reject']['gate']}: {r['reject']['problems'][0][:120]}"
+                if r["reject"]
+                else ", ".join(f"{g} ok" for g in sorted(r["gates"])) or "none"
+            )
+            L.append(
+                f"| {r['n']} | {r['name']} | {self.mechanism(r)} | {gates.replace('|', '/')} | {n(r['score'])} | {n(r['delta'])} | {'yes' if r['promoted'] else 'no'} |"
+            )
         L += ["", "## Promoted mechanisms", ""]
         for r in (r for r in self.state["iterations"] if r["promoted"]):
-            L.append(f"- candidate {r['n']} `{r['name']}`: dev delta {n(r['delta'])} over its incumbent, score {n(r['score'])}. {self.mechanism(r)}")
-        L += ["", "## Held-out (E4B) and transfer (E2B, Qwen3): base vs frontier (host)", ""]
-        total_wall = sum(r["wall_seconds"] for r in fin["steps"].values()) + sum(g["wall_seconds"] for g in fin["gpu_failures"])
+            L.append(
+                f"- candidate {r['n']} `{r['name']}`: dev delta {n(r['delta'])} over its incumbent, score {n(r['score'])}. {self.mechanism(r)}"
+            )
+        L += [
+            "",
+            (
+                "## Held-out (E4B) and transfer (E2B, Qwen3): base vs frontier (host)"
+                if cfg["models"]["search"] == "gemma4-e4b"
+                else f"## Held-out ({cfg['models']['search']}) and transfer: base vs frontier (host)"
+            ),
+            "",
+        ]
+        total_wall = sum(r["wall_seconds"] for r in fin["steps"].values()) + sum(
+            g["wall_seconds"] for g in fin["gpu_failures"]
+        )
         for m in FINAL_MODELS:
-            b, f = fin["steps"].get(f"host-{m}-base"), fin["steps"].get(f"host-{m}-frontier")
-            L += [f"### {m} ({'held-out' if m == 'gemma4-e4b' else 'transfer'})", ""]
+            b, f = (
+                fin["steps"].get(f"host-{m}-base"),
+                fin["steps"].get(f"host-{m}-frontier"),
+            )
+            L += [
+                f"### {m} ({'held-out' if m == cfg['models']['search'] else 'transfer'})",
+                "",
+            ]
             if not (b and f):
                 L += ["not run", ""]
                 continue
             L += self.final_table(b, f)
-        L += ["GPU failures (those models' base and frontier were rerun on CPU): " + (json.dumps(fin["gpu_failures"]) if fin["gpu_failures"] else "none"), "",
-              *self.final_device_sections(),
-              "## Tavily credits", "", f"- used before `final`: {fin['budget']['used']}",
-              *[f"- {nm}: {r['credits']}" for nm, r in fin["steps"].items() if "credits" in r],
-              f"- total after `final`: {ledger_used(self.run_dir)}", f"- cap for `final`: {fin['budget']['cap']} (config cap {fin['budget']['old_cap']}; estimate {fin['budget']['estimate']}; raised: {fin['budget']['raised']})",
-              f"- budget note: {fin['budget']['note']}", "", "## Wall-clock", ""]
-        L += [f"- {nm}: {r['wall_seconds']} s" for nm, r in fin["steps"].items() if "wall_seconds" in r and nm != "summary"]
-        L += [f"- total: {round(total_wall, 1)} s (sum of runs, including failed GPU attempts; the device steps add to it)", ""]
+        L += [
+            "GPU failures (those models' base and frontier were rerun on CPU): "
+            + (json.dumps(fin["gpu_failures"]) if fin["gpu_failures"] else "none"),
+            "",
+            *self.final_device_sections(),
+            "## Tavily credits",
+            "",
+            f"- used before `final`: {fin['budget']['used']}",
+            *[
+                f"- {nm}: {r['credits']}"
+                for nm, r in fin["steps"].items()
+                if "credits" in r
+            ],
+            f"- total after `final`: {ledger_used(self.run_dir)}",
+            f"- cap for `final`: {fin['budget']['cap']} (config cap {fin['budget']['old_cap']}; estimate {fin['budget']['estimate']}; raised: {fin['budget']['raised']})",
+            f"- budget note: {fin['budget']['note']}",
+            "",
+            "## Wall-clock",
+            "",
+        ]
+        L += [
+            f"- {nm}: {r['wall_seconds']} s"
+            for nm, r in fin["steps"].items()
+            if "wall_seconds" in r and nm != "summary"
+        ]
+        L += [
+            f"- total: {round(total_wall, 1)} s (sum of runs, including failed GPU attempts; the device steps add to it)",
+            "",
+        ]
+        reasons = []
+        for model in ("gemma4-e4b", "gemma4-e2b"):
+            if model == cfg["models"]["search"]:
+                continue
+            base = fin["steps"].get(f"host-{model}-base")
+            frontier = fin["steps"].get(f"host-{model}-frontier")
+            if base and frontier:
+                b, f = (
+                    self.final_metrics(base)["objective"],
+                    self.final_metrics(frontier)["objective"],
+                )
+                if b is not None and f is not None and f - b < -cfg["min_delta"]:
+                    reasons.append(
+                        f"{model}: objective delta {n(f - b)} < -min_delta ({cfg['min_delta']})"
+                    )
+        L += [
+            "## Landability",
+            "",
+            "not landable as-is"
+            if reasons
+            else "No transfer regression beyond min_delta.",
+            *reasons,
+            "",
+        ]
         (rep_dir / "summary.md").write_text("\n".join(L))
-        return {"path": str(rep_dir / "summary.md")}
+        return {
+            "path": str(rep_dir / "summary.md"),
+            "landable": not reasons,
+            "reasons": reasons,
+        }
 
 
 # ---- commands ---------------------------------------------------------------------------------------------------------
@@ -1974,23 +2461,54 @@ def cmd_init(a) -> int:
         raise SystemExit(
             "base commit must contain tools/harness-loop (a worktree sees only committed files)"
         )
-    bl = data / "baselines" / "current-1"
+    bl = getattr(a, "baseline", None) or data / "baselines" / "current-1"
     bm = read_json(bl / "metrics.json")
     if not (bm and bm.get("valid")):
-        raise SystemExit("baselines/current-1 is missing or invalid")
+        raise SystemExit(f"{bl} is missing or invalid")
     g1 = parse_g1(data / "baselines/g1-report.md")
     tokens = scorer.aggregate(bm["rows"])["mean_weighted_tokens"]
     cfg = default_config(a.run, base, g1, tokens, baseline_limits(bm["rows"]))
+    cfg["models"]["search"] = getattr(a, "target_model", "gemma4-e4b")
     run_dir.mkdir(parents=True)
     write_json(run_dir / "config.json", cfg)
     shutil.copytree(EVAL / "opencode", run_dir / "opencode-config")
     shutil.copy(HERE / "proposer-protocol.md", run_dir / "proposer-prompt.md")
+    target = cfg["models"]["search"]
+    if target != "gemma4-e4b":
+        # Keep the default run's protocol and agent copies byte-identical.
+        name = "Qwen3 1.7B" if target == "qwen3" else "Gemma 4 E2B"
+        scope = (
+            "Edits only in `ModelPrompts.kt` Qwen branches or new Qwen-gated code; never shared or Gemma paths."
+            if target == "qwen3"
+            else "Edits only in `ModelPrompts.kt` E2B-only branches or new E2B-gated code; never shared or other-model paths."
+        )
+        for path in (
+            run_dir / "proposer-prompt.md",
+            run_dir / "opencode-config/agents/harness-proposer.md",
+        ):
+            text = (
+                path.read_text()
+                .replace("Gemma 4 E4B", name)
+                .replace("--model gemma4-e4b", f"--model {target}")
+            )
+            path.write_text(
+                text
+                + f"\n\n## Target scope\n\nTarget: {name} (`--model {target}`). {scope}\n"
+            )
     (run_dir / "overlay").mkdir()
+    if overlay := getattr(a, "baseline_overlay", None):
+        for source in (overlay / "tavily").glob("*.json"):
+            dest = run_dir / "overlay/tavily" / source.name
+            dest.parent.mkdir(exist_ok=True)
+            shutil.copy(source, dest)
     write_json(run_dir / "leak-strings.json", answer_keys(base, data, repo))
     base_dir = run_dir / "candidates/00-base/eval"
     shutil.copytree(bl / "traces", base_dir / "traces")
     shutil.copy(bl / "metrics.json", base_dir / "metrics.json")
+    if (bl / "ledger.jsonl").is_file():
+        shutil.copy(bl / "ledger.jsonl", base_dir / "ledger.jsonl")
     state = {
+        "target_model": target,
         "status": "initialized",
         "iterations": [],
         "current": None,
@@ -1999,7 +2517,7 @@ def cmd_init(a) -> int:
         "opencode_sha": tree_digest(run_dir / "opencode-config"),
         "chmod_active": {},
         "consecutive_non_promotions": 0,
-        "tavily_used": 0,
+        "tavily_used": ledger_used(run_dir),
         "tavily_before": 0,
         "infra_streak": 0,
     }
@@ -2053,33 +2571,55 @@ def cmd_rebase(a) -> int:
         raise SystemExit(f"no such run {a.run}")
     lp.refuse_during_final()
     if st.get("current") or st.get("status") not in REST_STATUSES:
-        raise SystemExit(f"run is not at rest (status {st.get('status')}); finish or resolve it first")
+        raise SystemExit(
+            f"run is not at rest (status {st.get('status')}); finish or resolve it first"
+        )
     cfg_path = lp.run_dir / "config.json"
     old_sha = sha(cfg_path.read_bytes())
     if old_sha != st["config_sha"]:
-        raise SystemExit("config.json changed after init: rebase would accept it; resolve that first")
+        raise SystemExit(
+            "config.json changed after init: rebase would accept it; resolve that first"
+        )
     r = git(a.repo, "rev-parse", "--verify", a.base + "^{commit}", check=False)
     if r.returncode:
         raise SystemExit(f"commit {a.base} does not exist")
     new = r.stdout.strip()
     if new == lp.cfg["base"]:
         raise SystemExit("run is already at that base")
-    if git(a.repo, "cat-file", "-e", f"{new}:tools/harness-loop/loop.py", check=False).returncode:
-        raise SystemExit("base commit must contain tools/harness-loop (a worktree sees only committed files)")
+    if git(
+        a.repo, "cat-file", "-e", f"{new}:tools/harness-loop/loop.py", check=False
+    ).returncode:
+        raise SystemExit(
+            "base commit must contain tools/harness-loop (a worktree sees only committed files)"
+        )
     with tempfile.TemporaryDirectory() as tmp:
         idx = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
         env = {**os.environ, **idx}
-        subprocess.run(["git", "read-tree", new], cwd=a.repo, env=env, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "read-tree", new],
+            cwd=a.repo,
+            env=env,
+            check=True,
+            capture_output=True,
+        )
         for e in lp.frontier()["entries"]:
             if not e.get("patch"):
                 continue
             patch = lp.run_dir / e["patch"]
             if not patch.is_file():
                 raise SystemExit(f"frontier entry {e['n']}: {e['patch']} is missing")
-            if patch.stat().st_size and subprocess.run(
-                ["git", "apply", "--cached", "--check", "--binary", str(patch)], cwd=a.repo, env=env, capture_output=True
-            ).returncode:
-                raise SystemExit(f"frontier entry {e['n']}: {e['patch']} does not apply to {new[:12]}")
+            if (
+                patch.stat().st_size
+                and subprocess.run(
+                    ["git", "apply", "--cached", "--check", "--binary", str(patch)],
+                    cwd=a.repo,
+                    env=env,
+                    capture_output=True,
+                ).returncode
+            ):
+                raise SystemExit(
+                    f"frontier entry {e['n']}: {e['patch']} does not apply to {new[:12]}"
+                )
     old = lp.cfg["base"]
     write_json(cfg_path, {**lp.cfg, "base": new})
     new_sha = sha(cfg_path.read_bytes())
@@ -2099,7 +2639,11 @@ def cmd_rebase(a) -> int:
         )
     st["config_sha"] = new_sha
     lp.save()
-    print(json.dumps({"run": a.run, "old_base": old, "new_base": new, "config_sha": new_sha}))
+    print(
+        json.dumps(
+            {"run": a.run, "old_base": old, "new_base": new, "config_sha": new_sha}
+        )
+    )
     return 0
 
 
@@ -2226,10 +2770,17 @@ def main(argv=None) -> int:
             s.add_argument("--run", required=True)
         if name in ("init", "rebase"):
             s.add_argument("--base", required=True)
+        if name == "init":
+            s.add_argument("--target-model", choices=MODELS, default="gemma4-e4b")
+            s.add_argument("--baseline", type=Path)
+            s.add_argument("--baseline-overlay", type=Path)
         if name == "rebase":
             s.add_argument("--note", required=True)
         if name == "final":
-            s.add_argument("--budget-note", help="approval for a Tavily cap above the remaining credits: cap = used + estimate")
+            s.add_argument(
+                "--budget-note",
+                help="approval for a Tavily cap above the remaining credits: cap = used + estimate",
+            )
         if name == "run":
             s.add_argument("--phase", choices=["pilot", "main"], required=True)
             s.add_argument("--prompt-note")

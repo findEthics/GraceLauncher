@@ -95,7 +95,10 @@ def push_split(
 
 
 def run_device(a, split_dir: Path, tasks: list[dict]) -> int:
-    from evaluate import gradle_env  # local import: evaluate imports this module lazily
+    from evaluate import (
+        MODELS,
+        gradle_env,
+    )  # local import: evaluate imports this module lazily
 
     if adb("get-state", check=False).strip() != "device":
         raise RuntimeError(f"{SERIAL} is not available")
@@ -113,6 +116,9 @@ def run_device(a, split_dir: Path, tasks: list[dict]) -> int:
         "-e",
         "harnessEval",
         "true",
+        "-e",
+        "model",
+        MODELS[a.model][0],
         "-e",
         "evalDir",
         "harness-eval-in",
