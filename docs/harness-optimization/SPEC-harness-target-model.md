@@ -1,6 +1,6 @@
 # Spec: Harness loop target model + run 20261216-qwen3 — V1
 
-Status: proposed (2026-12-15)
+Status: implemented (2026-12-16); T `72e6bac`; Q `84f0500` adds `qwen2.5` to the evaluator.
 
 Related: `SPEC-harness-loop.md` (loop contract, E4B-only today), `SPEC-grace-eval.md` (evaluator, already multi-model on host), `assets/plans/2026-12-13-grace-harness-optimization.md` (D8–D10, defect 4), `runs/20261214-e4b/summary.md`.
 

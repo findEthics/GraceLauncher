@@ -105,9 +105,12 @@ from replay.
 
 ```
 python3 tools/harness-eval/evaluate.py --worktree <path> --split dev|heldout \
-  --model gemma4-e4b|gemma4-e2b|qwen3 [--tasks id,...] [--live-budget N] \
+  --model gemma4-e4b|gemma4-e2b|qwen3|qwen2.5 [--tasks id,...] [--live-budget N] \
   [--device emulator-5590] --out <dir>
 ```
+
+Evaluator: four model choices. `loop.py --target-model` and its final model list remain three:
+`gemma4-e4b`, `gemma4-e2b`, `qwen3` (see `SPEC-harness-target-model.md`).
 
 Writes `<dir>/traces/<task>.json` (every pass's input/output text, calls, sources, timings) and
 `<dir>/metrics.json` (metrics above + `valid` + Tavily live calls). `--tasks` is dev-only.

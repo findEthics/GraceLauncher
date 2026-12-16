@@ -106,8 +106,10 @@ T1 (implementer runs and owns the results):
 ## Implementation Task List
 Serial; each task is a separate dispatch; dependents wait for planner review.
 
-- [ ] **T1 — Tooling (TDD) + commit T.** Technical Decisions §T1 items 1–9; tests per "Tests to Add/Run". Commit message, e.g. "Make harness loop target model selectable". Report T's SHA, red/green evidence and suite results.
-- [ ] **T2 — Worktree, Qwen3 baseline ×2, init** (needs T1). From the main checkout:
+- [x] **T1 — Tooling (TDD) + commit T.** Technical Decisions §T1 items 1–9; tests per "Tests to Add/Run". Commit message, e.g. "Make harness loop target model selectable". Report T's SHA, red/green evidence and suite results.
+  - Status (2026-12-16): complete; T `72e6bac`; target-model tooling and checks recorded.
+- [x] **T2 — Worktree, Qwen3 baseline ×2, init** (needs T1). From the main checkout:
+  - Status (2026-12-16): complete; baseline 1.2349 ×2, drift 0; run initialized.
   - `git worktree add --detach ../GraceLauncher-harness-20261216-qwen3 <T>`
   - Baseline 1: `python3 tools/harness-eval/evaluate.py --worktree ../GraceLauncher-harness-20261216-qwen3 --model qwen3 --split dev --live-budget 40 --replay-overlay D/baselines/qwen3-<T7>-overlay --judge-cache D/dev/judge-cache --data-root D --out D/baselines/qwen3-<T7>-1` (backend default gpu; use the evaluator's documented invocation, e.g. `uv run --project tools/harness-eval` if required).
   - Baseline 2: same command with `--live-budget 0`, `--out …-2`.
@@ -116,8 +118,10 @@ Serial; each task is a separate dispatch; dependents wait for planner review.
   - Then `loop.py status`.
   - Gates: baseline 1 invalid / Tavily >40 / drift ≥0.01 → stop and report.
   - Report: objectives, misses, credits, judge calls, status output.
-- [ ] **T3 — Loop** (needs T2): `loop.py run --run 20261216-qwen3 --phase pilot`, then `--phase main`, in the background with logs. `status` after each phase; stop if the judge running total would exceed 1,500, Tavily reaches its cap, or there is an error (use `resume` only for interruptions). Report per-iteration scores, promotions, frontier, credits, judge calls.
-- [ ] **T4 — Device prepare, final, summary** (needs T3):
+- [x] **T3 — Loop** (needs T2): `loop.py run --run 20261216-qwen3 --phase pilot`, then `--phase main`, in the background with logs. `status` after each phase; stop if the judge running total would exceed 1,500, Tavily reaches its cap, or there is an error (use `resume` only for interruptions). Report per-iteration scores, promotions, frontier, credits, judge calls.
+  - Status (2026-12-16): complete; frontier 19, dev 1.3574; promotions 1,6,8,11,17,19.
+- [x] **T4 — Device prepare, final, summary** (needs T3):
+  - Status (2026-12-16): complete; host Qwen3 +0.0683, landable=true; device invalid, matched subset only; prep 4/6 accepted; final suites PASS; 5590 base T/Qwen3, E4B deleted; [summary](../../docs/harness-optimization/runs/20261216-qwen3/summary.md).
   - Prepare: in a clean T checkout (the run worktree reset to T, or a fresh build), run `assembleDebug assembleDebugAndroidTest` with JDK 21 / ANDROID_USER_HOME, verify both certs are `f1849f41…`, then `adb -s emulator-5590 install -r` (app) and `install -t -r` (test).
   - Check 5590 free space, then `adb -s emulator-5590 shell am instrument -w -e modelMatrix true -e models Qwen3_1_7B -e class com.galaxyrio.gracelauncher.assistant.ModelMatrixTest com.galaxyrio.gracelauncher.test/androidx.test.runner.AndroidJUnitRunner`. Record the result.
   - Then `loop.py final --run 20261216-qwen3`. If it reports an insufficient Tavily estimate, stop and ask.

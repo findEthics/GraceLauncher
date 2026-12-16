@@ -6,9 +6,13 @@ Status: approved 2026-12-12. Module `harness-loop` of `CAPABILITY-MAP.md`
 ## Objective
 
 Run a Meta-Harness-style search (Lee et al., 2026; as applied by Niklaus, 2026) that improves the
-in-scope Grace harness for a frozen Gemma 4 E4B on the `grace-eval` dev split under hard gates. Deliver a
+in-scope Grace harness for a frozen target model on the `grace-eval` dev split under hard gates. Deliver a
 frontier patch plus a report with held-out, cross-model transfer and emulator results. Merging the
 winner into the app is a separate, later plan.
+
+Target selection: `SPEC-harness-target-model.md` supersedes the E4B defaults below. It covers
+`--target-model`, `--baseline`, `--baseline-overlay`, baseline ledger credits counting toward the
+whole-run Tavily cap, and the final not-landable flag for transfer regressions.
 
 ## Tech Stack
 

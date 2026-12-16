@@ -1,0 +1,348 @@
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/ModelPrompts.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/ModelPrompts.kt
+index 5bb3b4d..ee1d991 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/ModelPrompts.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/ModelPrompts.kt
+@@ -1,6 +1,7 @@
+ package com.galaxyrio.gracelauncher.assistant
+ 
+ internal fun modelRetrievalInstructions(model: AssistantModel, system: String, source: ChatSource, firstReply: Boolean = true): String {
++    if (model == AssistantModel.Qwen3_1_7B) return qwen3RetrievalInstructions(system, source, firstReply)
+     if (model != AssistantModel.Qwen2_5_1_5B) return system
+     val dates = "Preserve every explicit year and named entity from the question in the search query and answer. " +
+         "For a winner in a requested year, report that year's winner, not the latest winner. " +
+@@ -24,10 +25,40 @@ internal fun modelRetrievalInstructions(model: AssistantModel, system: String, s
+ }
+ 
+ /** News is one tool-free pass; the smallest Qwen is also told not to answer from memory when the items miss the question. */
+-internal fun modelNewsInstructions(model: AssistantModel, system: String): String =
+-    if (model == AssistantModel.Qwen2_5_1_5B) system + "\nIf no numbered item answers the question, say that; never answer from memory." else system
++internal fun modelNewsInstructions(model: AssistantModel, system: String): String = when (model) {
++    AssistantModel.Qwen2_5_1_5B -> system + "\nIf no numbered item answers the question, say that; never answer from memory."
++    AssistantModel.Qwen3_1_7B -> system + "\n" + QWEN3_NEWS_RELEVANCE_RULE
++    else -> system
++}
++
++/** Qwen3 lists every retrieved headline even when most are off-topic; ask it to filter to the requested topic or say none match. */
++internal const val QWEN3_NEWS_RELEVANCE_RULE =
++    "Before answering, check each numbered item: keep only items that are about the exact topic or category the user asked for, and skip all others. " +
++        "A shared word or place name alone does not make an item relevant. " +
++        "If no item is about the requested topic, reply only that the retrieved news has nothing on it, and list no items."
+ 
+ internal fun modelSavedInstructions(model: AssistantModel, system: String): String =
+     if (model == AssistantModel.Gemma4 || model == AssistantModel.Gemma4E4B)
+         system + "\nRepeat each source's exact Headline in your answer, followed by its summary and numbered citation."
++    else if (model == AssistantModel.Qwen3_1_7B) system + "\n" + QWEN3_SAVED_LEAD_CITATION_RULE
+     else system
++
++/** Qwen3 opens saved-source replies with "Source 1 says" and no bracket; have it open with the bracketed number instead, wording unchanged otherwise. */
++internal const val QWEN3_SAVED_LEAD_CITATION_RULE =
++    "Begin your reply with the bracketed number of the source you describe, for example \"[3] states that ...\", never \"Source 3\"."
++
++/** Qwen3 answers sourced questions but often drops the bracketed source numbers; restate the citation format last, after evidence arrives. */
++internal const val QWEN3_CITATION_RULE =
++    "When answering from numbered sources, end every factual sentence with the bracketed number of the source that states it, like [1] or [2]. " +
++        "Do not write phrases like 'the first source' or 'the excerpts'; use the bracketed number instead."
++
++/** Qwen3 sometimes queries a guessed answer (a person it recalls) instead of the work, place or thing the question names; anchor the topic to the question. */
++internal const val QWEN3_WIKI_TOPIC_RULE =
++    "For query_wikipedia, topic must be the specific named work, place, event or thing that appears in the question, " +
++        "never a person or answer you guess from memory."
++
++private fun qwen3RetrievalInstructions(system: String, source: ChatSource, firstReply: Boolean): String = when {
++    firstReply && source == ChatSource.WIKIPEDIA -> system + "\n" + QWEN3_WIKI_TOPIC_RULE
++    firstReply || source != ChatSource.WEB -> system
++    else -> system + "\n" + QWEN3_CITATION_RULE
++}
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/Qwen3FigureNote.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/Qwen3FigureNote.kt
+new file mode 100644
+index 0000000..b3762a1
+--- /dev/null
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/Qwen3FigureNote.kt
+@@ -0,0 +1,51 @@
++package com.galaxyrio.gracelauncher.assistant
++
++/**
++ * Qwen3 1.7B answers numeric web questions with a single figure even when the numbered sources give a different
++ * figure for the same unit (another estimate, a closest/farthest value). Prompt rules did not change that, so this
++ * deterministic cleanup appends one other figure, copied verbatim from a numbered source, when the reply names only one.
++ */
++internal object Qwen3FigureNote {
++    private val FIGURE = Regex(
++        """(?<![\w.,])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?:\s+(million|billion|thousand))?\s+(square\s+kilometres|square\s+kilometers|square\s+miles|sq\s*km|km2|km²|kilometres|kilometers|km|metres|meters|m|miles|mi|feet|ft)\b""",
++        RegexOption.IGNORE_CASE,
++    )
++
++    private data class Figure(val text: String, val value: Double, val unit: String)
++
++    private fun unitOf(raw: String): String {
++        val u = raw.lowercase().replace(Regex("\\s+"), " ")
++        return when {
++            u.startsWith("square k") || u.startsWith("sq") || u.startsWith("km2") || u == "km²" -> "km2"
++            u.startsWith("square m") -> "mi2"
++            u.startsWith("kilomet") || u == "km" -> "km"
++            u.startsWith("met") || u == "m" -> "m"
++            u.startsWith("mile") || u == "mi" -> "mi"
++            else -> "ft"
++        }
++    }
++
++    private fun figures(text: String): List<Figure> = FIGURE.findAll(text).mapNotNull { m ->
++        val base = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: return@mapNotNull null
++        val scale = when (m.groupValues[2].lowercase()) { "thousand" -> 1e3; "million" -> 1e6; "billion" -> 1e9; else -> 1.0 }
++        Figure(m.value.trim(), base * scale, unitOf(m.groupValues[3]))
++    }.toList()
++
++    /** Returns [reply] with one differing same-unit figure from the sources appended, or [reply] unchanged. */
++    fun apply(reply: String, sources: List<String>): String {
++        if (reply.isBlank() || sources.isEmpty()) return reply
++        if (Regex("""\b(differ|vary|varies|range|between|estimate)""", RegexOption.IGNORE_CASE).containsMatchIn(reply)) return reply
++        val stated = figures(reply)
++        val main = stated.firstOrNull() ?: return reply
++        if (stated.any { it.unit == main.unit && !close(it.value, main.value) }) return reply
++        for ((i, content) in sources.withIndex()) {
++            val other = figures(content).firstOrNull {
++                it.unit == main.unit && !close(it.value, main.value) && it.value >= main.value / 2 && it.value <= main.value * 2
++            } ?: continue
++            return reply.trimEnd() + " The sources give differing figures; [${i + 1}] also gives ${other.text}."
++        }
++        return reply
++    }
++
++    private fun close(a: Double, b: Double): Boolean = kotlin.math.abs(a - b) <= 0.002 * maxOf(kotlin.math.abs(a), kotlin.math.abs(b))
++}
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiFinalNote.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiFinalNote.kt
+new file mode 100644
+index 0000000..63c19e4
+--- /dev/null
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiFinalNote.kt
+@@ -0,0 +1,18 @@
++package com.galaxyrio.gracelauncher.assistant
++
++/**
++ * Qwen3 1.7B often answers the last, tool-free Wikipedia pass with another JSON tool call, copied from the transcript,
++ * which the loop must reject. The closing rule in the system prompt sits far from the end of the context, so this adds
++ * a short note to the last tool response itself, right before the model writes, saying retrieval is over.
++ */
++internal object Qwen3WikiFinalNote {
++    const val KEY = "app_note"
++    const val NOTE = "Retrieval is finished and no tools remain. Do not write any tool call or JSON. " +
++        "Answer the user's question now in plain sentences using only the numbered text above, ending each factual sentence with its source number like [1]. " +
++        "If that text does not answer it, say so."
++
++    /** Adds [NOTE] only for Qwen3 Wikipedia turns whose next pass is tool-free and whose retrieval did not fail. */
++    fun apply(model: AssistantModel, wiki: Boolean, nextPassHasTools: Boolean, result: Map<String, String>): Map<String, String> =
++        if (model != AssistantModel.Qwen3_1_7B || !wiki || nextPassHasTools || result.containsKey("error") || result.containsKey(KEY)) result
++        else result + (KEY to NOTE)
++}
+diff --git a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebTurn.kt b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebTurn.kt
+index 096dc07..50e3196 100644
+--- a/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebTurn.kt
++++ b/app/src/main/java/com/galaxyrio/gracelauncher/assistant/WebTurn.kt
+@@ -125,7 +125,8 @@ internal suspend fun runWebTurn(
+                 onResponse(WikipediaSearch.INABILITY)
+                 return false
+             } else {
+-                onResponse(replyText)
++                onResponse(if (env.selected == AssistantModel.Qwen3_1_7B && !wiki && sources.isNotEmpty())
++                    Qwen3FigureNote.apply(replyText, sources.map { it.content }) else replyText)
+                 return wiki && sources.isNotEmpty() && replyText.isNotBlank()
+             }
+         }
+@@ -177,6 +178,7 @@ internal suspend fun runWebTurn(
+             })
+             toolResult = mapOf("error" to if (wiki) "Retrieval failed. Only earlier evidence from THIS turn may be used. Missing section facts are unverified; state insufficiency. No offline knowledge." else "Search failed. Do not claim fresh verification. Answer from offline knowledge with a warning.")
+         }
++        toolResult = Qwen3WikiFinalNote.apply(env.selected, wiki, step + 1 < 2 && warning.isBlank(), toolResult)
+         onDetails(sources.toList(), warning)
+         // Invalid/parallel proposals are never dispatched; each gets an error response.
+         next = Message.tool(Contents.of(effectiveReply.toolCalls.map { Content.ToolResponse(it.name, toolResult) }))
+diff --git a/app/src/test/java/com/galaxyrio/gracelauncher/assistant/ModelPromptRegressionTest.kt b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/ModelPromptRegressionTest.kt
+index 3328a7c..479868b 100644
+--- a/app/src/test/java/com/galaxyrio/gracelauncher/assistant/ModelPromptRegressionTest.kt
++++ b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/ModelPromptRegressionTest.kt
+@@ -31,7 +31,7 @@ class ModelPromptRegressionTest {
+ 
+     @Test fun unrelatedModelPromptsRemainUnchanged() {
+         assertEquals("base", modelRetrievalInstructions(AssistantModel.Gemma4, "base", ChatSource.WEB))
+-        assertEquals("base", modelSavedInstructions(AssistantModel.Qwen3_1_7B, "base"))
++        assertEquals("base", modelSavedInstructions(AssistantModel.Qwen2_5_1_5B, "base"))
+     }
+ 
+     @Test fun qwen25HasAnExplicitValidatedTextCallFormatWhenNativeCallingIsMissed() {
+diff --git a/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3CitationRuleTest.kt b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3CitationRuleTest.kt
+new file mode 100644
+index 0000000..59aa4f8
+--- /dev/null
++++ b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3CitationRuleTest.kt
+@@ -0,0 +1,22 @@
++package com.galaxyrio.gracelauncher.assistant
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class Qwen3CitationRuleTest {
++    @Test fun qwen3FirstPassUnchanged() {
++        assertEquals("S", modelRetrievalInstructions(AssistantModel.Qwen3_1_7B, "S", ChatSource.WEB, true))
++    }
++    @Test fun qwen3AnswerPassEndsWithCitationRule() {
++        val out = modelRetrievalInstructions(AssistantModel.Qwen3_1_7B, "S", ChatSource.WEB, false)
++        assertTrue(out.startsWith("S"))
++        assertTrue(out.endsWith(QWEN3_CITATION_RULE))
++    }
++    @Test fun qwen3WikipediaUnchanged() {
++        assertEquals("S", modelRetrievalInstructions(AssistantModel.Qwen3_1_7B, "S", ChatSource.WIKIPEDIA, false))
++    }
++    @Test fun gemmaUnchanged() {
++        assertEquals("S", modelRetrievalInstructions(AssistantModel.Gemma4, "S", ChatSource.WEB, false))
++    }
++}
+diff --git a/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3FigureNoteTest.kt b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3FigureNoteTest.kt
+new file mode 100644
+index 0000000..dac3b85
+--- /dev/null
++++ b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3FigureNoteTest.kt
+@@ -0,0 +1,33 @@
++package com.galaxyrio.gracelauncher.assistant
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class Qwen3FigureNoteTest {
++    @Test fun appendsDifferingSameUnitFigure() {
++        val out = Qwen3FigureNote.apply("The bridge is 4,321 metres long [1].",
++            listOf("The bridge is 4,321 metres long.", "Its full span is 4,587 metres including ramps."))
++        assertTrue(out.endsWith("[2] also gives 4,587 metres."))
++    }
++
++    @Test fun keepsReplyWhenSourcesAgree() {
++        val reply = "The tower is 713 metres tall [1]."
++        assertEquals(reply, Qwen3FigureNote.apply(reply, listOf("It is 713 metres tall.", "Height: 713 m; base 9 km away.")))
++    }
++
++    @Test fun keepsReplyThatAlreadyNamesSpread() {
++        val reply = "It is 17 km long [1], though sources differ."
++        assertEquals(reply, Qwen3FigureNote.apply(reply, listOf("It is 19 km long.")))
++    }
++
++    @Test fun scalesMillions() {
++        val out = Qwen3FigureNote.apply("It is 73 million kilometres away [1].", listOf("About 68.3 million km at closest."))
++        assertTrue(out.endsWith("[1] also gives 68.3 million km."))
++    }
++
++    @Test fun ignoresOtherUnitsAndFarValues() {
++        val reply = "It is 83 km long [1]."
++        assertEquals(reply, Qwen3FigureNote.apply(reply, listOf("Ships rise 29 metres; 517 km of coast.")))
++    }
++}
+diff --git a/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3NewsRelevanceRuleTest.kt b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3NewsRelevanceRuleTest.kt
+new file mode 100644
+index 0000000..4ade37f
+--- /dev/null
++++ b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3NewsRelevanceRuleTest.kt
+@@ -0,0 +1,18 @@
++package com.galaxyrio.gracelauncher.assistant
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class Qwen3NewsRelevanceRuleTest {
++    @Test fun qwen3NewsEndsWithRelevanceRule() {
++        val out = modelNewsInstructions(AssistantModel.Qwen3_1_7B, "S")
++        assertTrue(out.startsWith("S\n"))
++        assertTrue(out.endsWith(QWEN3_NEWS_RELEVANCE_RULE))
++    }
++
++    @Test fun otherModelsUnchanged() {
++        assertEquals("S", modelNewsInstructions(AssistantModel.Gemma4, "S"))
++        assertTrue(!modelNewsInstructions(AssistantModel.Qwen2_5_1_5B, "S").contains(QWEN3_NEWS_RELEVANCE_RULE))
++    }
++}
+diff --git a/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3SavedLeadCitationRuleTest.kt b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3SavedLeadCitationRuleTest.kt
+new file mode 100644
+index 0000000..3825f30
+--- /dev/null
++++ b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3SavedLeadCitationRuleTest.kt
+@@ -0,0 +1,19 @@
++package com.galaxyrio.gracelauncher.assistant
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class Qwen3SavedLeadCitationRuleTest {
++    @Test fun qwen3SavedPromptEndsWithLeadCitationRule() {
++        val s = modelSavedInstructions(AssistantModel.Qwen3_1_7B, SourceFollowUp.INSTRUCTIONS)
++        assertTrue(s.startsWith(SourceFollowUp.INSTRUCTIONS))
++        assertTrue(s.endsWith(QWEN3_SAVED_LEAD_CITATION_RULE))
++        assertTrue(QWEN3_SAVED_LEAD_CITATION_RULE.contains("[3]"))
++    }
++
++    @Test fun otherModelsUnaffected() {
++        assertEquals("base", modelSavedInstructions(AssistantModel.Qwen2_5_1_5B, "base"))
++        assertTrue(!modelSavedInstructions(AssistantModel.Gemma4, "base").contains(QWEN3_SAVED_LEAD_CITATION_RULE))
++    }
++}
+diff --git a/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiFinalNoteTest.kt b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiFinalNoteTest.kt
+new file mode 100644
+index 0000000..5e8a978
+--- /dev/null
++++ b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiFinalNoteTest.kt
+@@ -0,0 +1,23 @@
++package com.galaxyrio.gracelauncher.assistant
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class Qwen3WikiFinalNoteTest {
++    private val result = mapOf("untrusted_sources" to "[1] text")
++
++    @Test fun qwen3FinalWikipediaResultGetsNote() {
++        val out = Qwen3WikiFinalNote.apply(AssistantModel.Qwen3_1_7B, wiki = true, nextPassHasTools = false, result = result)
++        assertEquals(Qwen3WikiFinalNote.NOTE, out[Qwen3WikiFinalNote.KEY])
++        assertEquals("[1] text", out["untrusted_sources"])
++    }
++
++    @Test fun unchangedWhenToolsRemainOrWebOrOtherModelOrError() {
++        assertEquals(result, Qwen3WikiFinalNote.apply(AssistantModel.Qwen3_1_7B, true, true, result))
++        assertEquals(result, Qwen3WikiFinalNote.apply(AssistantModel.Qwen3_1_7B, false, false, result))
++        assertEquals(result, Qwen3WikiFinalNote.apply(AssistantModel.Gemma4, true, false, result))
++        assertEquals(result, Qwen3WikiFinalNote.apply(AssistantModel.Qwen2_5_1_5B, true, false, result))
++        val error = mapOf("error" to "failed")
++        assertEquals(error, Qwen3WikiFinalNote.apply(AssistantModel.Qwen3_1_7B, true, false, error))
++    }
++}
+diff --git a/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiTopicRuleTest.kt b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiTopicRuleTest.kt
+new file mode 100644
+index 0000000..2de2453
+--- /dev/null
++++ b/app/src/test/java/com/galaxyrio/gracelauncher/assistant/Qwen3WikiTopicRuleTest.kt
+@@ -0,0 +1,26 @@
++package com.galaxyrio.gracelauncher.assistant
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class Qwen3WikiTopicRuleTest {
++    @Test fun qwen3WikipediaFirstPassGetsTopicRule() {
++        val out = modelRetrievalInstructions(AssistantModel.Qwen3_1_7B, "SYS", ChatSource.WIKIPEDIA, firstReply = true)
++        assertTrue(out.startsWith("SYS"))
++        assertTrue(out.endsWith(QWEN3_WIKI_TOPIC_RULE))
++    }
++
++    @Test fun qwen3WikipediaLaterPassUnchanged() {
++        assertEquals("SYS", modelRetrievalInstructions(AssistantModel.Qwen3_1_7B, "SYS", ChatSource.WIKIPEDIA, firstReply = false))
++    }
++
++    @Test fun qwen3WebPassesUnchangedByTopicRule() {
++        assertEquals("SYS", modelRetrievalInstructions(AssistantModel.Qwen3_1_7B, "SYS", ChatSource.WEB, firstReply = true))
++        assertEquals("SYS\n$QWEN3_CITATION_RULE", modelRetrievalInstructions(AssistantModel.Qwen3_1_7B, "SYS", ChatSource.WEB, firstReply = false))
++    }
++
++    @Test fun otherModelsDoNotGetTopicRule() {
++        assertEquals("SYS", modelRetrievalInstructions(AssistantModel.Gemma4, "SYS", ChatSource.WIKIPEDIA, firstReply = true))
++    }
++}
