@@ -177,6 +177,9 @@ internal suspend fun runWebTurn(
             })
             toolResult = mapOf("error" to if (wiki) "Retrieval failed. Only earlier evidence from THIS turn may be used. Missing section facts are unverified; state insufficiency. No offline knowledge." else "Search failed. Do not claim fresh verification. Answer from offline knowledge with a warning.")
         }
+        toolResult = QwenWikiFinalNote.apply(
+            env.selected, wiki, step + 1 < 2 && warning.isBlank(), toolResult
+        )
         onDetails(sources.toList(), warning)
         // Invalid/parallel proposals are never dispatched; each gets an error response.
         next = Message.tool(Contents.of(effectiveReply.toolCalls.map { Content.ToolResponse(it.name, toolResult) }))

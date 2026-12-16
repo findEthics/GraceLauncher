@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.3
+
+- Improved Qwen-family Wikipedia topic selection, final answers, and numbered Web/source-follow-up citations.
+- Qwen3 News replies now filter retrieved headlines to the requested topic; Gemma behavior is unchanged.
+
 ## 1.3.2
 
 - Web answers now compare differing figures across sources and say what single-source excerpts don't cover; Wikipedia answers cite a source for each factual sentence.

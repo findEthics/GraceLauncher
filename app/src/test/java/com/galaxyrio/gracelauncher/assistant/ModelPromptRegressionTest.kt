@@ -30,8 +30,13 @@ class ModelPromptRegressionTest {
     }
 
     @Test fun unrelatedModelPromptsRemainUnchanged() {
-        assertEquals("base", modelRetrievalInstructions(AssistantModel.Gemma4, "base", ChatSource.WEB))
-        assertEquals("base", modelSavedInstructions(AssistantModel.Qwen3_1_7B, "base"))
+        for (model in listOf(AssistantModel.Gemma4, AssistantModel.Gemma4E4B)) {
+            assertEquals("base", modelRetrievalInstructions(model, "base", ChatSource.WEB))
+            assertEquals("base", modelNewsInstructions(model, "base"))
+            assertEquals("base\nRepeat each source's exact Headline in your answer, followed by its summary and numbered citation.", modelSavedInstructions(model, "base"))
+        }
+        for (model in listOf(AssistantModel.Qwen3_1_7B, AssistantModel.Qwen2_5_1_5B))
+            assertEquals("base\n$QWEN_SAVED_LEAD_CITATION_RULE", modelSavedInstructions(model, "base"))
     }
 
     @Test fun qwen25HasAnExplicitValidatedTextCallFormatWhenNativeCallingIsMissed() {
