@@ -38,6 +38,10 @@ MODELS = {  # name -> (AssistantModel enum name, catalog filename)
     "gemma4-e4b": ("Gemma4E4B", "gemma-4-E4B-it.litertlm"),
     "gemma4-e2b": ("Gemma4", "gemma-4-E2B-it.litertlm"),
     "qwen3": ("Qwen3_1_7B", "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm"),
+    "qwen2.5": (
+        "Qwen2_5_1_5B",
+        "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+    ),
 }
 HOST_TIMEOUT_S = 6 * 3600
 

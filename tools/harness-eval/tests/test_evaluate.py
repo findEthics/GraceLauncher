@@ -113,6 +113,27 @@ def test_host_command_forwards_properties_and_never_the_key(tmp_path):
     assert "TAVILY" not in joined
 
 
+def test_qwen25_host_command_uses_catalog_bundle(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    a = args(tmp_path, "--model", "qwen2.5", "--data-root", str(tmp_path))
+    bundle = (
+        tmp_path
+        / "models/Qwen2_5_1_5B-Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm"
+    )
+    bundle.parent.mkdir()
+    bundle.touch()
+    a.out.mkdir()
+    seen = []
+    monkeypatch.setattr(
+        evaluate.subprocess,
+        "run",
+        lambda cmd, **kw: seen.append(cmd) or SimpleNamespace(returncode=0),
+    )
+    assert evaluate.run_host(a, tmp_path / "dev", None)[0] == 0
+    assert f"-PhostModelPath={bundle}" in seen[0]
+
+
 def test_gradle_env_passes_key_only_when_given(monkeypatch):
     monkeypatch.setenv("TAVILY_API_KEY", "stale")
     assert "TAVILY_API_KEY" not in evaluate.gradle_env(None)

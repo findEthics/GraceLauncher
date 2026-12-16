@@ -42,6 +42,13 @@ def test_init_target_and_proposer_scope(env, target):
             assert "Qwen-gated" in text and "never shared or Gemma" in text
 
 
+def test_qwen25_is_not_a_loop_target(env):
+    with pytest.raises(SystemExit) as exc:
+        initialize(env, "--target-model", "qwen2.5")
+    assert exc.value.code == 2
+    assert loop.FINAL_MODELS == ("gemma4-e4b", "gemma4-e2b", "qwen3")
+
+
 def test_default_proposer_copies_are_byte_identical(env):
     lp = initialize(env)
     assert lp.cfg["models"]["search"] == "gemma4-e4b"

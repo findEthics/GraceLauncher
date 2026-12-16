@@ -2771,7 +2771,7 @@ def main(argv=None) -> int:
         if name in ("init", "rebase"):
             s.add_argument("--base", required=True)
         if name == "init":
-            s.add_argument("--target-model", choices=MODELS, default="gemma4-e4b")
+            s.add_argument("--target-model", choices=FINAL_MODELS, default="gemma4-e4b")
             s.add_argument("--baseline", type=Path)
             s.add_argument("--baseline-overlay", type=Path)
         if name == "rebase":
